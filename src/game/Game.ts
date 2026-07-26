@@ -9,6 +9,7 @@ import {
   mountHitboxEditor,
   type HitboxEditorApi,
 } from '../ui/HitboxEditor';
+import { mountVineEditor, type VineEditorApi } from '../ui/VineEditor';
 import { Camera } from './Camera';
 import { Input } from './Input';
 import {
@@ -37,6 +38,7 @@ export class Game {
   private assets = new AssetLoader();
   private renderer: Renderer;
   private hitboxEditor: HitboxEditorApi | null = null;
+  private vineEditor: VineEditorApi | null = null;
   private running = false;
   private lastTime = 0;
   private accumulator = 0;
@@ -73,11 +75,19 @@ export class Game {
       ...objectAssets,
     ]);
 
+    // Warm shadow silhouettes so the first frames skip baking work
+    for (const t of Object.values(OBJECT_TYPES)) {
+      for (const path of objectTypeAssetPaths(t)) {
+        this.assets.getShadow(path);
+      }
+    }
+
     const app = document.getElementById('app');
     if (app) {
       this.hitboxEditor = mountHitboxEditor(app, () => {
         // presets mutate live; redraw picks them up next frame
       });
+      this.vineEditor = mountVineEditor(app);
     }
   }
 
@@ -153,11 +163,14 @@ export class Game {
       this.swing.t = 0;
       if (this.mode === 'play') {
         this.dev.tool = 'place';
+        this.dev.vineDraft = [];
         this.hitboxEditor?.setVisible(false);
+        this.vineEditor?.setVisible(false);
         this.dev.statusMessage = 'Play mode';
       } else {
-        this.dev.statusMessage = 'Dev mode — H for hitbox editor';
+        this.dev.statusMessage = 'Dev mode — V vines · H hitboxes';
         this.hitboxEditor?.setVisible(this.dev.tool === 'hitbox');
+        this.vineEditor?.setVisible(this.dev.tool === 'vine');
       }
     }
   }
@@ -182,6 +195,7 @@ export class Game {
         this.camera,
         this.dev,
         this.hitboxEditor,
+        this.vineEditor,
       );
     }
   }

@@ -5,7 +5,8 @@ import {
   entityRadius,
   entityRotation,
 } from '../data/entityVisual';
-import { getObjectType } from '../data/objectTypes';
+import { getObjectType, entitySpritePath } from '../data/objectTypes';
+import type { MapVine, Vec2 } from '../data/vines';
 import type { Camera } from '../game/Camera';
 import { shakeOffset, swingToolAngle } from '../game/Mining';
 import type {
@@ -17,10 +18,24 @@ import type {
 import type { World, WorldEntity } from '../game/World';
 import type { DevPlacementState } from '../game/modes/DevPlacementMode';
 import type { AssetLoader, GameImage } from './AssetLoader';
-import { GROUND_DETAIL_ASSETS, gatherGroundDetails } from './GroundDetail';
+import {
+  GROUND_DETAIL_ASSETS,
+  gatherGroundDetails,
+  groundDetailCellSize,
+  type GroundDetailInstance,
+} from './GroundDetail';
 
 const GROUND = '#474d2f';
 const OUTSIDE = '#2c301c';
+
+interface HudRefs {
+  mode: HTMLElement | null;
+  inv: HTMLElement | null;
+  mine: HTMLElement | null;
+  dev: HTMLElement | null;
+  playHint: HTMLElement | null;
+  place: HTMLElement | null;
+}
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -28,13 +43,33 @@ export class Renderer {
   private shadowCanvas: HTMLCanvasElement;
   private shadowCtx: CanvasRenderingContext2D;
 
+  private hud: HudRefs | null = null;
+  private lastHud = {
+    mode: '',
+    inv: '',
+    mine: '',
+    place: '',
+    devHidden: true,
+    playHidden: false,
+  };
+
+  private groundScratch: GroundDetailInstance[] = [];
+  private groundCacheKey = '';
+  private groundCached: GroundDetailInstance[] = [];
+
+  private treesScratch: WorldEntity[] = [];
+  private othersScratch: WorldEntity[] = [];
+
+  private detailImgs: (GameImage | undefined)[] = [];
+  private detailsReady = false;
+
   constructor(canvas: HTMLCanvasElement, assets: AssetLoader) {
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) throw new Error('Canvas 2D unavailable');
     this.ctx = ctx;
     this.assets = assets;
     this.shadowCanvas = document.createElement('canvas');
-    const sctx = this.shadowCanvas.getContext('2d');
+    const sctx = this.shadowCanvas.getContext('2d', { alpha: true });
     if (!sctx) throw new Error('Shadow canvas 2D unavailable');
     this.shadowCtx = sctx;
   }
@@ -55,23 +90,30 @@ export class Renderer {
     const { screenWidth, screenHeight } = camera;
 
     ctx.imageSmoothingEnabled = true;
-    ctx.clearRect(0, 0, screenWidth, screenHeight);
+    ctx.fillStyle = OUTSIDE;
+    ctx.fillRect(0, 0, screenWidth, screenHeight);
 
     this.drawGround(world, camera);
     this.drawGroundDetails(world, camera);
 
     const entities = this.visibleEntities(world, camera);
-    this.drawShadowPass(entities, player, camera, swing, animTime);
+    const vines = this.visibleVines(world, camera);
+
+    this.drawShadowPass(entities, vines, player, camera, swing, animTime);
 
     this.drawPlayer(player, camera);
     if (mode === 'play') {
       this.drawTool(player, swing, camera, aimWorldX, aimWorldY);
     }
-    this.drawEntities(entities, camera, swing, animTime);
+    this.drawEntities(entities, vines, camera, swing, animTime);
 
     if (mode === 'dev') {
       this.drawDevHitboxes(entities, camera, swing, animTime, dev);
-      this.drawDevCursor(aimWorldX, aimWorldY, dev, camera);
+      if (dev.tool === 'vine') {
+        this.drawVineDraft(dev, camera, aimWorldX, aimWorldY);
+      } else {
+        this.drawDevCursor(aimWorldX, aimWorldY, dev, camera);
+      }
     }
 
     this.updateHud(mode, inventory, swing, dev);
@@ -79,9 +121,6 @@ export class Renderer {
 
   private drawGround(world: World, camera: Camera): void {
     const ctx = this.ctx;
-    ctx.fillStyle = OUTSIDE;
-    ctx.fillRect(0, 0, camera.screenWidth, camera.screenHeight);
-
     const origin = camera.worldToScreen(0, 0);
     ctx.fillStyle = GROUND;
     ctx.fillRect(
@@ -92,27 +131,54 @@ export class Renderer {
     );
   }
 
+  private ensureDetailImgs(): void {
+    if (this.detailsReady) return;
+    let ok = true;
+    this.detailImgs = GROUND_DETAIL_ASSETS.map((path) => {
+      const img = this.assets.get(path);
+      if (!img) ok = false;
+      return img;
+    });
+    this.detailsReady = ok;
+  }
+
   private drawGroundDetails(world: World, camera: Camera): void {
+    this.ensureDetailImgs();
     const margin = camera.worldWidth * CONFIG.groundDetailMaxScreenFrac;
     const bounds = camera.viewBounds(margin);
-    const details = gatherGroundDetails(
-      Math.max(0, bounds.minX),
-      Math.max(0, bounds.minY),
-      Math.min(world.width, bounds.maxX),
-      Math.min(world.height, bounds.maxY),
-      world.width,
-      world.height,
-      camera.worldWidth,
-    );
+    const minX = Math.max(0, bounds.minX);
+    const minY = Math.max(0, bounds.minY);
+    const maxX = Math.min(world.width, bounds.maxX);
+    const maxY = Math.min(world.height, bounds.maxY);
+    const cell = groundDetailCellSize(camera.worldWidth);
+    const key = `${Math.floor(minX / cell)},${Math.floor(minY / cell)},${Math.floor(maxX / cell)},${Math.floor(maxY / cell)},${camera.worldWidth | 0}`;
+
+    let details = this.groundCached;
+    if (key !== this.groundCacheKey) {
+      this.groundCacheKey = key;
+      details = gatherGroundDetails(
+        minX,
+        minY,
+        maxX,
+        maxY,
+        world.width,
+        world.height,
+        camera.worldWidth,
+        this.groundScratch,
+      );
+      this.groundCached = details;
+    }
 
     const ctx = this.ctx;
+    const scale = camera.scale;
     ctx.save();
     ctx.globalAlpha = 0.9;
-    for (const d of details) {
-      const img = this.assets.get(GROUND_DETAIL_ASSETS[d.variant]!);
+    for (let i = 0; i < details.length; i++) {
+      const d = details[i]!;
+      const img = this.detailImgs[d.variant];
       if (!img) continue;
       const screen = camera.worldToScreen(d.x, d.y);
-      const { w, h } = this.spriteSize(img, d.size, camera.scale);
+      const { w, h } = this.spriteSize(img, d.size, scale);
       ctx.save();
       ctx.translate(screen.x, screen.y);
       ctx.rotate(d.rotation);
@@ -155,6 +221,7 @@ export class Renderer {
    */
   private drawShadowPass(
     entities: WorldEntity[],
+    vines: MapVine[],
     player: PlayerState,
     camera: Camera,
     swing: SwingState,
@@ -173,11 +240,18 @@ export class Renderer {
     sctx.imageSmoothingEnabled = true;
 
     const playerScreen = camera.worldToScreen(player.x, player.y);
-    this.stampCircleShadow(sctx, playerScreen.x, playerScreen.y, player.radius * camera.scale, camera);
+    this.stampCircleShadow(
+      sctx,
+      playerScreen.x,
+      playerScreen.y,
+      player.radius * camera.scale,
+      camera,
+    );
 
-    for (const e of entities) {
-      this.stampEntityShadow(sctx, e, camera, swing, animTime);
+    for (let i = 0; i < entities.length; i++) {
+      this.stampEntityShadow(sctx, entities[i]!, camera, swing, animTime);
     }
+    this.stampVineShadows(sctx, vines, camera);
 
     const ctx = this.ctx;
     ctx.save();
@@ -202,6 +276,7 @@ export class Renderer {
 
   private stampImageShadow(
     sctx: CanvasRenderingContext2D,
+    path: string,
     img: GameImage,
     centerX: number,
     centerY: number,
@@ -211,13 +286,11 @@ export class Renderer {
     camera: Camera,
   ): void {
     const { x: ox, y: oy } = this.shadowOffset(camera);
+    const sil = this.assets.getShadow(path) ?? img;
     sctx.save();
     sctx.translate(centerX + ox, centerY + oy);
     sctx.rotate(rotation);
-    sctx.filter = 'brightness(0)';
-    sctx.globalAlpha = 1;
-    sctx.drawImage(img, -w / 2, -h / 2, w, h);
-    sctx.filter = 'none';
+    sctx.drawImage(sil, -w / 2, -h / 2, w, h);
     sctx.restore();
   }
 
@@ -232,21 +305,18 @@ export class Renderer {
     const screen = this.entityScreenPos(e, camera, swing, animTime);
     const rotation = entityRotation(e);
 
-    // Prefer a single foliage layer (no baked drop-shadow, no multi-layer edge stack)
-    if (def.layers?.length) {
-      let best: GameImage | undefined;
-      for (const path of def.layers) {
-        const img = this.assets.get(path);
-        if (!img) continue;
-        if (!best || img.width * img.height > best.width * best.height) {
-          best = img;
-        }
-      }
-      if (!best) return;
-      const { w, h } = this.spriteSize(best, entityDrawSize(e), camera.scale);
+    // Composite / primary asset for tree shadows (avoid scanning layers)
+    const path =
+      def.layers?.length && def.asset
+        ? def.asset
+        : entitySpritePath(e.type, e.variant);
+    const img = this.assets.get(path);
+    if (img) {
+      const { w, h } = this.spriteSize(img, entityDrawSize(e), camera.scale);
       this.stampImageShadow(
         sctx,
-        best,
+        path,
+        img,
         screen.x,
         screen.y,
         w,
@@ -257,19 +327,13 @@ export class Renderer {
       return;
     }
 
-    const img = this.assets.get(def.asset);
-    if (img) {
-      const { w, h } = this.spriteSize(img, entityDrawSize(e), camera.scale);
-      this.stampImageShadow(sctx, img, screen.x, screen.y, w, h, rotation, camera);
-    } else {
-      this.stampCircleShadow(
-        sctx,
-        screen.x,
-        screen.y,
-        entityRadius(e) * camera.scale,
-        camera,
-      );
-    }
+    this.stampCircleShadow(
+      sctx,
+      screen.x,
+      screen.y,
+      entityRadius(e) * camera.scale,
+      camera,
+    );
   }
 
   private visibleEntities(world: World, camera: Camera): WorldEntity[] {
@@ -280,36 +344,75 @@ export class Renderer {
       bounds.maxX,
       bounds.maxY,
     );
-    entities.sort((a, b) => a.y - b.y);
+    // Only rocks/minerals need Y-sort; trees paint in global layers
+    entities.sort((a, b) => {
+      const aTree = a.type === 'tree' ? 1 : 0;
+      const bTree = b.type === 'tree' ? 1 : 0;
+      if (aTree !== bTree) return aTree - bTree;
+      return a.y - b.y;
+    });
     return entities;
+  }
+
+  private visibleVines(world: World, camera: Camera): MapVine[] {
+    const bounds = camera.viewBounds(24);
+    return world.vinesInView(
+      bounds.minX,
+      bounds.minY,
+      bounds.maxX,
+      bounds.maxY,
+    );
   }
 
   private drawEntities(
     entities: WorldEntity[],
+    vines: MapVine[],
     camera: Camera,
     swing: SwingState,
     animTime: number,
   ): void {
-    const trees: WorldEntity[] = [];
-    const others: WorldEntity[] = [];
-    for (const e of entities) {
-      if (e.type === 'tree' && getObjectType(e.type).layers?.length) {
-        trees.push(e);
-      } else {
-        others.push(e);
-      }
+    const trees = this.treesScratch;
+    const others = this.othersScratch;
+    trees.length = 0;
+    others.length = 0;
+
+    const treeDef = getObjectType('tree');
+    const hasLayers = !!treeDef.layers?.length;
+
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]!;
+      if (e.type === 'tree' && hasLayers) trees.push(e);
+      else others.push(e);
     }
 
-    for (const e of others) {
-      this.drawSingleSprite(e, camera, swing, animTime);
+    for (let i = 0; i < others.length; i++) {
+      this.drawSingleSprite(others[i]!, camera, swing, animTime);
     }
 
-    const layerCount = getObjectType('tree').layers?.length ?? 0;
+    const layers = treeDef.layers;
+    const layerCount = layers?.length ?? 0;
+    const sizeRefImg =
+      (layers?.[0] ? this.assets.get(layers[0]) : undefined) ??
+      this.assets.get(treeDef.asset);
+
     for (let layer = 0; layer < layerCount; layer++) {
-      for (const e of trees) {
-        this.drawTreeLayer(e, layer, camera, swing, animTime);
+      const layerPath = layers![layer]!;
+      const img = this.assets.get(layerPath);
+      if (!img) continue;
+      for (let i = 0; i < trees.length; i++) {
+        this.drawTreeLayerFast(
+          trees[i]!,
+          layer,
+          img,
+          sizeRefImg ?? img,
+          camera,
+          swing,
+          animTime,
+        );
       }
+      if (layer === 0) this.drawVines(vines, camera);
     }
+    if (layerCount === 0) this.drawVines(vines, camera);
   }
 
   private drawSingleSprite(
@@ -318,17 +421,18 @@ export class Renderer {
     swing: SwingState,
     animTime: number,
   ): void {
-    const def = getObjectType(e.type);
     const screen = this.entityScreenPos(e, camera, swing, animTime);
-    const img = this.assets.get(def.asset);
+    const path = entitySpritePath(e.type, e.variant);
+    const img = this.assets.get(path);
     const rotation = entityRotation(e);
     if (img) {
       const { w, h } = this.spriteSize(img, entityDrawSize(e), camera.scale);
-      this.ctx.save();
-      this.ctx.translate(screen.x, screen.y);
-      this.ctx.rotate(rotation);
-      this.ctx.drawImage(img, -w / 2, -h / 2, w, h);
-      this.ctx.restore();
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.rotate(rotation);
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.restore();
     } else {
       this.ctx.fillStyle = '#888';
       this.ctx.beginPath();
@@ -343,32 +447,26 @@ export class Renderer {
     }
   }
 
-  private drawTreeLayer(
+  private drawTreeLayerFast(
     e: WorldEntity,
     layerIndex: number,
+    img: GameImage,
+    sizeRef: GameImage,
     camera: Camera,
     swing: SwingState,
     animTime: number,
   ): void {
-    const def = getObjectType(e.type);
-    const layerPath = def.layers?.[layerIndex];
-    if (!layerPath) return;
-
-    const img = this.assets.get(layerPath);
-    if (!img) return;
-
-    const sizeRef =
-      this.assets.get(def.layers![0]!) ?? this.assets.get(def.asset) ?? img;
     const { w, h } = this.spriteSize(sizeRef, entityDrawSize(e), camera.scale);
     const shake = shakeOffset(swing, e.id, animTime, layerIndex);
     const screen = camera.worldToScreen(e.x + shake.x, e.y + shake.y);
     const rotation = entityRotation(e);
 
-    this.ctx.save();
-    this.ctx.translate(screen.x, screen.y);
-    this.ctx.rotate(rotation);
-    this.ctx.drawImage(img, -w / 2, -h / 2, w, h);
-    this.ctx.restore();
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(screen.x, screen.y);
+    ctx.rotate(rotation);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
   }
 
   private drawPlayer(player: PlayerState, camera: Camera): void {
@@ -383,7 +481,6 @@ export class Renderer {
     this.ctx.stroke();
   }
 
-  /** Simple stick/axe that arcs while swinging (or rests toward the mouse). */
   private drawTool(
     player: PlayerState,
     swing: SwingState,
@@ -402,7 +499,6 @@ export class Renderer {
     ctx.translate(screen.x, screen.y);
     ctx.rotate(angle);
 
-    // Handle
     ctx.strokeStyle = '#6b3e1f';
     ctx.lineWidth = width;
     ctx.lineCap = 'round';
@@ -411,7 +507,6 @@ export class Renderer {
     ctx.lineTo(len, 0);
     ctx.stroke();
 
-    // Blade / head
     ctx.fillStyle = '#c5c8ce';
     ctx.beginPath();
     ctx.moveTo(len - 1.5 * camera.scale, -3.2 * camera.scale);
@@ -426,6 +521,123 @@ export class Renderer {
     ctx.restore();
   }
 
+  private drawVines(vines: MapVine[], camera: Camera): void {
+    const ctx = this.ctx;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let i = 0; i < vines.length; i++) {
+      this.strokeVine(ctx, vines[i]!, camera, 1, false);
+    }
+  }
+
+  private stampVineShadows(
+    sctx: CanvasRenderingContext2D,
+    vines: MapVine[],
+    camera: Camera,
+  ): void {
+    sctx.lineCap = 'round';
+    sctx.lineJoin = 'round';
+    sctx.strokeStyle = '#000';
+    for (let i = 0; i < vines.length; i++) {
+      this.strokeVine(sctx, vines[i]!, camera, 1, true);
+    }
+  }
+
+  private strokeVine(
+    ctx: CanvasRenderingContext2D,
+    vine: MapVine,
+    camera: Camera,
+    alpha: number,
+    asShadow: boolean,
+  ): void {
+    const s0 = camera.worldToScreen(vine.p0.x, vine.p0.y);
+    const s1 = camera.worldToScreen(vine.p1.x, vine.p1.y);
+    const s2 = camera.worldToScreen(vine.p2.x, vine.p2.y);
+    const s3 = camera.worldToScreen(vine.p3.x, vine.p3.y);
+    const width = Math.max(1, vine.width * camera.scale);
+    let ox = 0;
+    let oy = 0;
+    if (asShadow) {
+      const off = this.shadowOffset(camera);
+      ox = off.x;
+      oy = off.y;
+    }
+
+    const prevAlpha = ctx.globalAlpha;
+    ctx.globalAlpha = alpha;
+    if (!asShadow) ctx.strokeStyle = vine.color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(s0.x + ox, s0.y + oy);
+    ctx.bezierCurveTo(
+      s1.x + ox,
+      s1.y + oy,
+      s2.x + ox,
+      s2.y + oy,
+      s3.x + ox,
+      s3.y + oy,
+    );
+    ctx.stroke();
+    ctx.globalAlpha = prevAlpha;
+  }
+
+  private drawVineDraft(
+    dev: DevPlacementState,
+    camera: Camera,
+    aimX: number,
+    aimY: number,
+  ): void {
+    const draft = dev.vineDraft;
+    const snap = {
+      x: Math.round(aimX / CONFIG.placeSnap) * CONFIG.placeSnap,
+      y: Math.round(aimY / CONFIG.placeSnap) * CONFIG.placeSnap,
+    };
+    const pts: Vec2[] = [...draft, snap];
+    const ctx = this.ctx;
+
+    if (pts.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 224, 120, 0.55)';
+      ctx.lineWidth = Math.max(1, camera.scale);
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      const first = camera.worldToScreen(pts[0]!.x, pts[0]!.y);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const p = camera.worldToScreen(pts[i]!.x, pts[i]!.y);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    if (draft.length >= 1) {
+      const preview: MapVine = {
+        id: -1,
+        p0: draft[0]!,
+        p1: draft[1] ?? snap,
+        p2: draft[2] ?? snap,
+        p3: draft[3] ?? snap,
+        color: dev.vineColor,
+        width: dev.vineWidth,
+      };
+      this.strokeVine(ctx, preview, camera, 0.35, true);
+      this.strokeVine(ctx, preview, camera, 0.55, false);
+    }
+
+    for (let i = 0; i < pts.length; i++) {
+      const s = camera.worldToScreen(pts[i]!.x, pts[i]!.y);
+      ctx.fillStyle =
+        i === pts.length - 1 && draft.length < 4
+          ? 'rgba(255,224,120,0.95)'
+          : 'rgba(242,245,232,0.9)';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(3, 3.5 * camera.scale), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   private drawDevHitboxes(
     entities: WorldEntity[],
     camera: Camera,
@@ -434,18 +646,18 @@ export class Renderer {
     dev: DevPlacementState,
   ): void {
     const colors = ['rgba(120,200,255,0.85)', 'rgba(255,180,90,0.85)'];
-    for (const e of entities) {
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]!;
       if (dev.tool === 'hitbox' && e.type !== dev.selectedType) continue;
       const shake = shakeOffset(swing, e.id, animTime);
       for (const circle of entityHitCircles(e)) {
         const s = camera.worldToScreen(circle.x + shake.x, circle.y + shake.y);
-        this.ctx.strokeStyle = colors[circle.index];
+        this.ctx.strokeStyle = colors[circle.index]!;
         this.ctx.lineWidth = Math.max(1.5, 1.8 * camera.scale);
         this.ctx.beginPath();
         this.ctx.arc(s.x, s.y, circle.radius * camera.scale, 0, Math.PI * 2);
         this.ctx.stroke();
-        // Center tick
-        this.ctx.fillStyle = colors[circle.index];
+        this.ctx.fillStyle = colors[circle.index]!;
         this.ctx.beginPath();
         this.ctx.arc(s.x, s.y, Math.max(2, 2 * camera.scale), 0, Math.PI * 2);
         this.ctx.fill();
@@ -495,48 +707,81 @@ export class Renderer {
     this.ctx.stroke();
   }
 
+  private ensureHud(): HudRefs {
+    if (this.hud) return this.hud;
+    this.hud = {
+      mode: document.getElementById('hud-mode'),
+      inv: document.getElementById('hud-inventory'),
+      mine: document.getElementById('hud-mine'),
+      dev: document.getElementById('hud-dev'),
+      playHint: document.getElementById('hud-play-hint'),
+      place: document.getElementById('hud-place'),
+    };
+    return this.hud;
+  }
+
   private updateHud(
     mode: GameMode,
     inventory: InventoryState,
     swing: SwingState,
     dev: DevPlacementState,
   ): void {
-    const modeEl = document.getElementById('hud-mode');
-    const invEl = document.getElementById('hud-inventory');
-    const mineEl = document.getElementById('hud-mine');
-    const devEl = document.getElementById('hud-dev');
-    const playHint = document.getElementById('hud-play-hint');
-    const placeEl = document.getElementById('hud-place');
+    const hud = this.ensureHud();
+    const last = this.lastHud;
 
-    if (modeEl) {
-      const tool =
-        mode === 'dev'
-          ? dev.tool === 'hitbox'
-            ? 'Dev · Hitboxes'
+    const tool =
+      mode === 'dev'
+        ? dev.tool === 'hitbox'
+          ? 'Dev · Hitboxes'
+          : dev.tool === 'vine'
+            ? 'Dev · Vines'
             : 'Dev · Place'
-          : 'Play';
-      modeEl.textContent = `Mode: ${tool}`;
+        : 'Play';
+    const modeText = `Mode: ${tool}`;
+    if (hud.mode && modeText !== last.mode) {
+      hud.mode.textContent = modeText;
+      last.mode = modeText;
     }
-    if (invEl) {
-      invEl.textContent = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore}`;
+
+    const invText = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore}`;
+    if (hud.inv && invText !== last.inv) {
+      hud.inv.textContent = invText;
+      last.inv = invText;
     }
-    if (mineEl) {
-      if (mode === 'play' && swing.swinging) {
-        mineEl.textContent = 'Chopping…';
-      } else if (mode === 'dev' && dev.statusMessage) {
-        mineEl.textContent = dev.statusMessage;
-      } else {
-        mineEl.textContent = '';
-      }
+
+    let mineText = '';
+    if (mode === 'play' && swing.swinging) mineText = 'Chopping…';
+    else if (mode === 'dev' && dev.statusMessage) mineText = dev.statusMessage;
+    if (hud.mine && mineText !== last.mine) {
+      hud.mine.textContent = mineText;
+      last.mine = mineText;
     }
-    if (devEl) devEl.classList.toggle('hidden', mode !== 'dev');
-    if (playHint) playHint.classList.toggle('hidden', mode !== 'play');
-    if (placeEl) {
+
+    const devHidden = mode !== 'dev';
+    if (hud.dev && devHidden !== last.devHidden) {
+      hud.dev.classList.toggle('hidden', devHidden);
+      last.devHidden = devHidden;
+    }
+    const playHidden = mode !== 'play';
+    if (hud.playHint && playHidden !== last.playHidden) {
+      hud.playHint.classList.toggle('hidden', playHidden);
+      last.playHidden = playHidden;
+    }
+
+    if (hud.place) {
       const label = getObjectType(dev.selectedType).label;
-      placeEl.textContent =
-        dev.tool === 'hitbox'
-          ? `Editing hitboxes: ${label} (1/2/3)`
-          : `Place: ${label} (1/2/3)`;
+      let placeText: string;
+      if (dev.tool === 'hitbox') {
+        placeText = `Editing hitboxes: ${label} (1/2/3)`;
+      } else if (dev.tool === 'vine') {
+        placeText = `Vines: click 4 pts · color panel · RMB delete (${dev.vineDraft.length}/4)`;
+      } else {
+        placeText = `Place: ${label} (1/2/3)`;
+      }
+      if (placeText !== last.place) {
+        hud.place.textContent = placeText;
+        last.place = placeText;
+      }
     }
   }
 }

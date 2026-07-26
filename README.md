@@ -37,9 +37,14 @@ Objects do not break when chopped; they shake and grant a small amount of wood /
 | Select type | `1` Tree · `2` Rock · `3` Mineral |
 | Place | LMB |
 | Remove | RMB |
+| Vine brush | `V` |
 | Hitbox editor | `H` |
 | Save map | `O`, `F5`, or `Ctrl+S` |
 | Load map | `I`, `F9`, or `Ctrl+L` |
+
+### Dev — vine brush (`V`)
+
+Draw cubic Bézier vines for a jungle look. Click **four points** in order: start → control 1 → control 2 → end. Use the side panel for **color** and **width**. `Esc` / RMB cancels an in-progress draft; RMB with no draft deletes the nearest vine. Vines save with the map.
 
 ### Dev — hitbox editor (`H`)
 
@@ -52,7 +57,7 @@ Custom art lives under [`src/assets/`](src/assets/):
 | Asset | Path |
 |-------|------|
 | Tree (layered) | `tree1-layer1.png` … `tree1-layer4.png` (+ optional `tree1.png` composite for shadows) |
-| Rock | `rocc.png` |
+| Rock | `rocc.png`, `rocc2.png`, `rocc3.png` |
 | Ground detail | `backgrounddetail.png` … `backgrounddetail4.png` |
 
 Black export backgrounds are keyed out on load. Object size / mine settings: [`src/data/objectTypes.ts`](src/data/objectTypes.ts). Hitbox defaults: [`src/data/hitboxes.ts`](src/data/hitboxes.ts).
@@ -63,7 +68,7 @@ Legacy placeholders still exist under `public/assets/` (player, mineral).
 
 Browser `localStorage` (not committed):
 
-- Map save (`survival-map-v3`)
+- Map save (`survival-map-v4`, includes vines)
 - Hitbox presets (`survival-hitboxes-v1`)
 
 Clear site data or bump those keys in [`src/config.ts`](src/config.ts) / [`src/data/hitboxes.ts`](src/data/hitboxes.ts) if you need a fresh start.

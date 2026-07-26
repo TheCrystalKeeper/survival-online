@@ -7,6 +7,7 @@ import {
 import type { MapEntityData, MapFile } from '../data/MapStore';
 import type { ObjectTypeId } from '../data/objectTypes';
 import { getObjectType } from '../data/objectTypes';
+import { distToVine, type MapVine, vineBounds } from '../data/vines';
 
 export interface WorldEntity extends MapEntityData {}
 
@@ -19,14 +20,17 @@ export class World {
   height: number;
   readonly chunkSize: number;
   private nextId: number;
+  private nextVineId: number;
   private entities = new Map<number, WorldEntity>();
   private chunks = new Map<string, Set<number>>();
+  private vines = new Map<number, MapVine>();
 
   constructor(map: MapFile) {
     this.width = map.width;
     this.height = map.height;
     this.chunkSize = CONFIG.chunkSize;
     this.nextId = 1;
+    this.nextVineId = 1;
     this.loadFromMap(map);
   }
 
@@ -35,12 +39,25 @@ export class World {
     this.height = map.height;
     this.entities.clear();
     this.chunks.clear();
+    this.vines.clear();
     this.nextId = 1;
+    this.nextVineId = 1;
 
     for (const e of map.entities) {
       this.entities.set(e.id, { ...e });
       this.addToChunk(e.id, e.x, e.y);
       if (e.id >= this.nextId) this.nextId = e.id + 1;
+    }
+
+    for (const v of map.vines ?? []) {
+      this.vines.set(v.id, {
+        ...v,
+        p0: { ...v.p0 },
+        p1: { ...v.p1 },
+        p2: { ...v.p2 },
+        p3: { ...v.p3 },
+      });
+      if (v.id >= this.nextVineId) this.nextVineId = v.id + 1;
     }
   }
 
@@ -50,6 +67,13 @@ export class World {
       width: this.width,
       height: this.height,
       entities: [...this.entities.values()].map((e) => ({ ...e })),
+      vines: [...this.vines.values()].map((v) => ({
+        ...v,
+        p0: { ...v.p0 },
+        p1: { ...v.p1 },
+        p2: { ...v.p2 },
+        p3: { ...v.p3 },
+      })),
     };
   }
 
@@ -59,6 +83,60 @@ export class World {
 
   all(): IterableIterator<WorldEntity> {
     return this.entities.values();
+  }
+
+  allVines(): IterableIterator<MapVine> {
+    return this.vines.values();
+  }
+
+  addVine(
+    p0: { x: number; y: number },
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+    p3: { x: number; y: number },
+    color: string,
+    width: number,
+  ): MapVine {
+    const vine: MapVine = {
+      id: this.nextVineId++,
+      p0: { ...p0 },
+      p1: { ...p1 },
+      p2: { ...p2 },
+      p3: { ...p3 },
+      color,
+      width,
+    };
+    this.vines.set(vine.id, vine);
+    return vine;
+  }
+
+  removeVine(id: number): boolean {
+    return this.vines.delete(id);
+  }
+
+  findNearestVine(x: number, y: number, maxDist: number): MapVine | null {
+    let best: MapVine | null = null;
+    let bestDist = maxDist;
+    for (const v of this.vines.values()) {
+      const d = distToVine(v, x, y);
+      if (d < bestDist) {
+        best = v;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  vinesInView(minX: number, minY: number, maxX: number, maxY: number): MapVine[] {
+    const out: MapVine[] = [];
+    for (const v of this.vines.values()) {
+      const b = vineBounds(v, 8);
+      if (b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY) {
+        continue;
+      }
+      out.push(v);
+    }
+    return out;
   }
 
   add(type: ObjectTypeId, x: number, y: number): WorldEntity {
@@ -79,6 +157,8 @@ export class World {
       const t = randomRockTransform();
       entity.scale = t.scale;
       entity.rotation = t.rotation;
+      const n = def.variants?.length ?? 1;
+      entity.variant = Math.floor(Math.random() * n);
     } else if (type === 'mineral') {
       entity.scale = 0.8 + Math.random() * 0.5;
       entity.rotation = Math.random() * Math.PI * 2;
@@ -96,7 +176,6 @@ export class World {
     return true;
   }
 
-  /** Query entities whose chunks overlap the world AABB. */
   queryRect(minX: number, minY: number, maxX: number, maxY: number): WorldEntity[] {
     const result: WorldEntity[] = [];
     const seen = new Set<number>();

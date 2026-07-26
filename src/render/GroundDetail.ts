@@ -27,9 +27,14 @@ function hash2(cx: number, cy: number, salt: number): number {
   return cellHash(cx + salt * 17, cy + salt * 31);
 }
 
+export function groundDetailCellSize(screenWorldWidth: number): number {
+  return Math.max(32, screenWorldWidth * CONFIG.groundDetailCellScreenFrac);
+}
+
 /**
  * Ground-detail sprigs for the visible camera region.
  * Size is 0.3–0.8× the visible screen width (in world units).
+ * Pass `out` to reuse a buffer and avoid per-frame allocations.
  */
 export function gatherGroundDetails(
   minX: number,
@@ -39,15 +44,16 @@ export function gatherGroundDetails(
   worldW: number,
   worldH: number,
   screenWorldWidth: number,
+  out: GroundDetailInstance[] = [],
 ): GroundDetailInstance[] {
-  const cell = Math.max(32, screenWorldWidth * CONFIG.groundDetailCellScreenFrac);
+  out.length = 0;
+  const cell = groundDetailCellSize(screenWorldWidth);
   const minSize = screenWorldWidth * CONFIG.groundDetailMinScreenFrac;
   const maxSize = screenWorldWidth * CONFIG.groundDetailMaxScreenFrac;
   const c0x = Math.floor(minX / cell);
   const c0y = Math.floor(minY / cell);
   const c1x = Math.floor(maxX / cell);
   const c1y = Math.floor(maxY / cell);
-  const out: GroundDetailInstance[] = [];
   const variantCount = GROUND_DETAIL_ASSETS.length;
 
   for (let cy = c0y; cy <= c1y; cy++) {

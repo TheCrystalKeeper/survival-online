@@ -4,6 +4,8 @@ import treeLayer2 from '../assets/tree1-layer2.png';
 import treeLayer3 from '../assets/tree1-layer3.png';
 import treeLayer4 from '../assets/tree1-layer4.png';
 import roccUrl from '../assets/rocc.png';
+import rocc2Url from '../assets/rocc2.png';
+import rocc3Url from '../assets/rocc3.png';
 
 export type ObjectTypeId = 'tree' | 'rock' | 'mineral';
 
@@ -14,6 +16,11 @@ export interface ObjectTypeDef {
   label: string;
   /** Primary / fallback asset (also used for shadows + HUD ghost). */
   asset: string;
+  /**
+   * Optional alternate sprites; entity.variant picks one.
+   * First entry should match `asset`.
+   */
+  variants?: string[];
   /**
    * Optional paint layers, bottom → top.
    * All entities draw layer 0, then all draw layer 1, etc.
@@ -52,6 +59,7 @@ export const OBJECT_TYPES: Record<ObjectTypeId, ObjectTypeDef> = {
     id: 'rock',
     label: 'Rock',
     asset: roccUrl,
+    variants: [roccUrl, rocc2Url, rocc3Url],
     keyBlack: true,
     solid: true,
     mineable: true,
@@ -83,9 +91,27 @@ export function getObjectType(id: ObjectTypeId): ObjectTypeDef {
   return OBJECT_TYPES[id];
 }
 
+/** Sprite path for a specific entity instance (handles rock variants). */
+export function entitySpritePath(
+  type: ObjectTypeId,
+  variant?: number,
+): string {
+  const def = OBJECT_TYPES[type];
+  if (def.variants?.length) {
+    const i =
+      variant !== undefined
+        ? ((variant % def.variants.length) + def.variants.length) %
+          def.variants.length
+        : 0;
+    return def.variants[i]!;
+  }
+  return def.asset;
+}
+
 /** Every image URL that must be preloaded for an object type. */
 export function objectTypeAssetPaths(def: ObjectTypeDef): string[] {
-  const paths = [def.asset];
-  if (def.layers) paths.push(...def.layers);
-  return paths;
+  const paths = new Set<string>([def.asset]);
+  if (def.layers) for (const p of def.layers) paths.add(p);
+  if (def.variants) for (const p of def.variants) paths.add(p);
+  return [...paths];
 }

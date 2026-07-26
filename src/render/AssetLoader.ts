@@ -11,6 +11,8 @@ export interface LoadOptions {
 
 export class AssetLoader {
   private images = new Map<string, GameImage>();
+  /** Pre-baked black silhouettes for drop-shadows (avoids CSS filters). */
+  private shadows = new Map<string, HTMLCanvasElement>();
 
   async loadAll(
     entries: Array<string | { path: string; options?: LoadOptions }>,
@@ -43,6 +45,20 @@ export class AssetLoader {
   get(path: string): GameImage | undefined {
     return this.images.get(path);
   }
+
+  /**
+   * Opaque black silhouette of an asset, built once.
+   * Prefer this over `ctx.filter = 'brightness(0)'` when stamping shadows.
+   */
+  getShadow(path: string): HTMLCanvasElement | undefined {
+    const cached = this.shadows.get(path);
+    if (cached) return cached;
+    const src = this.images.get(path);
+    if (!src) return undefined;
+    const sil = bakeSilhouette(src);
+    this.shadows.set(path, sil);
+    return sil;
+  }
 }
 
 function keyOutBlack(img: HTMLImageElement, threshold: number): HTMLCanvasElement {
@@ -56,10 +72,26 @@ function keyOutBlack(img: HTMLImageElement, threshold: number): HTMLCanvasElemen
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imageData.data;
   for (let i = 0; i < data.length; i += 4) {
-    if (data[i] <= threshold && data[i + 1] <= threshold && data[i + 2] <= threshold) {
+    if (data[i]! <= threshold && data[i + 1]! <= threshold && data[i + 2]! <= threshold) {
       data[i + 3] = 0;
     }
   }
   ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function bakeSilhouette(src: GameImage): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(src.width));
+  const h = Math.max(1, Math.round(src.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.drawImage(src, 0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, w, h);
   return canvas;
 }

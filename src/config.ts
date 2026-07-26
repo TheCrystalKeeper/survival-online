@@ -15,11 +15,11 @@ export const CONFIG = {
   /** Melee swing reach from player center. */
   swingRange: 32,
   /** Full swing duration in seconds. */
-  swingDuration: 0.36,
+  swingDuration: 0.28,
   /** Fraction of swing (0–1) when the hit registers. */
   swingHitAt: 0.42,
   shakeDuration: 0.45,
-  shakeAmplitude: 2.2,
+  shakeAmplitude: 2.8,
   /** How many player diameters fit across the screen width. */
   viewWidthInPlayers: 22,
   /** Soft snap grid in dev placement mode (world units). */
@@ -37,7 +37,9 @@ export const CONFIG = {
   /** Detail width as a fraction of visible screen width. */
   groundDetailMinScreenFrac: 0.3,
   groundDetailMaxScreenFrac: 0.8,
-  mapStorageKey: 'survival-map-v3',
+  mapStorageKey: 'survival-map-v4',
+  defaultVineColor: '#2a392d',
+  defaultVineWidth: 4.5,
 } as const;
 
 /** World units visible across the screen. */

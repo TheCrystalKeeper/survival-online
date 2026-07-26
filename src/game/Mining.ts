@@ -71,10 +71,9 @@ export function updateSwing(
   isHolding: boolean,
   dt: number,
 ): void {
-  for (const [id, time] of [...swing.shakes.entries()]) {
-    const next = time - dt;
-    if (next <= 0) swing.shakes.delete(id);
-    else swing.shakes.set(id, next);
+  for (const [id, shake] of [...swing.shakes.entries()]) {
+    shake.remaining -= dt;
+    if (shake.remaining <= 0) swing.shakes.delete(id);
   }
 
   if (!swing.swinging) {
@@ -92,7 +91,7 @@ export function updateSwing(
     swing.hitApplied = true;
     const targets = findSwingTargets(player, world, swing.angle);
     for (const target of targets) {
-      applyHit(swing, inventory, target);
+      applyHit(swing, inventory, player, target);
     }
   }
 
@@ -120,11 +119,28 @@ function startSwing(
 function applyHit(
   swing: SwingState,
   inventory: InventoryState,
+  player: PlayerState,
   target: WorldEntity,
 ): void {
   const def = getObjectType(target.type);
   swing.lastHitId = target.id;
-  swing.shakes.set(target.id, CONFIG.shakeDuration);
+
+  let dx = target.x - player.x;
+  let dy = target.y - player.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) {
+    dx = Math.cos(swing.angle);
+    dy = Math.sin(swing.angle);
+  } else {
+    dx /= len;
+    dy /= len;
+  }
+
+  swing.shakes.set(target.id, {
+    remaining: CONFIG.shakeDuration,
+    nx: dx,
+    ny: dy,
+  });
   inventory[def.resource] += 1;
 }
 
@@ -134,21 +150,21 @@ export function shakeOffset(
   timeSeconds: number,
   layerIndex = 0,
 ): { x: number; y: number } {
-  const remaining = swing.shakes.get(entityId);
-  if (remaining === undefined || remaining <= 0) return { x: 0, y: 0 };
-  const strength = remaining / CONFIG.shakeDuration;
-  // Ease-out so it settles smoothly instead of cutting off
+  const shake = swing.shakes.get(entityId);
+  if (!shake || shake.remaining <= 0) return { x: 0, y: 0 };
+
+  const strength = shake.remaining / CONFIG.shakeDuration;
   const falloff = strength * strength;
   const amp = CONFIG.shakeAmplitude * falloff;
-  // Shared sway for the whole tree; intensity ramps up toward top layers
+  // Soft pulse along the away-from-player axis (never toward the player)
   const seed = entityId * 12.9898;
-  const freqX = 8.5;
-  const freqY = 7;
-  const layerMul = 0.3 + layerIndex * 0.4; // base small → top stronger
-  const layerAmp = amp * layerMul;
+  const pulse = 0.75 + 0.25 * Math.sin(timeSeconds * 9 + seed);
+  const layerMul = 0.9 + layerIndex * 0.1;
+  const mag = amp * layerMul * pulse;
+
   return {
-    x: Math.sin(timeSeconds * freqX + seed) * layerAmp,
-    y: Math.cos(timeSeconds * freqY + seed * 1.37) * layerAmp * 0.8,
+    x: shake.nx * mag,
+    y: shake.ny * mag,
   };
 }
 
@@ -156,8 +172,8 @@ export function swingToolAngle(swing: SwingState): number {
   if (!swing.swinging) return swing.angle;
   const u = swing.t;
   const eased = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-  const windup = -2.2;
-  const follow = 2.0;
+  const windup = -1.15;
+  const follow = 1.05;
   return swing.angle + windup + (follow - windup) * eased;
 }
 

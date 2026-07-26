@@ -5,6 +5,8 @@ import {
   randomRockTransform,
   randomTreeTransform,
 } from './entityVisual';
+import type { MapVine } from './vines';
+import { DEFAULT_VINE_COLOR, DEFAULT_VINE_WIDTH } from './vines';
 
 export interface MapEntityData {
   id: number;
@@ -16,6 +18,8 @@ export interface MapEntityData {
   scale?: number;
   /** Radians, clockwise from asset upright. */
   rotation?: number;
+  /** Index into object type `variants` (e.g. rock art). */
+  variant?: number;
 }
 
 export interface MapFile {
@@ -23,6 +27,7 @@ export interface MapFile {
   width: number;
   height: number;
   entities: MapEntityData[];
+  vines?: MapVine[];
 }
 
 export function createEmptyMap(
@@ -34,6 +39,7 @@ export function createEmptyMap(
     width,
     height,
     entities: [],
+    vines: [],
   };
 }
 
@@ -62,6 +68,7 @@ export function createSeedMap(): MapFile {
     y: number,
     scale?: number,
     rotation?: number,
+    variant?: number,
   ): void => {
     const def = getObjectType(type);
     map.entities.push({
@@ -72,6 +79,7 @@ export function createSeedMap(): MapFile {
       hp: def.maxHp,
       scale,
       rotation,
+      variant,
     });
   };
 
@@ -107,7 +115,15 @@ export function createSeedMap(): MapFile {
     const ang = rand() * Math.PI * 2;
     const dist = 80 + rand() * 400;
     const r = randomRockTransform(rand);
-    push('rock', cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist, r.scale, r.rotation);
+    const rockVariants = getObjectType('rock').variants?.length ?? 1;
+    push(
+      'rock',
+      cx + Math.cos(ang) * dist,
+      cy + Math.sin(ang) * dist,
+      r.scale,
+      r.rotation,
+      Math.floor(rand() * rockVariants),
+    );
   }
   for (let i = 0; i < 8; i++) {
     const ang = rand() * Math.PI * 2;
@@ -119,6 +135,27 @@ export function createSeedMap(): MapFile {
       0.8 + rand() * 0.5,
       rand() * Math.PI * 2,
     );
+  }
+
+  // A few hanging vines for jungle feel
+  let vineId = 1;
+  map.vines = [];
+  for (let i = 0; i < 10; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 70 + rand() * 280;
+    const x = cx + Math.cos(ang) * dist;
+    const y = cy + Math.sin(ang) * dist;
+    const len = 50 + rand() * 90;
+    const sway = (rand() - 0.5) * 70;
+    map.vines.push({
+      id: vineId++,
+      p0: { x, y: y - 20 },
+      p1: { x: x + sway * 0.4, y: y + len * 0.3 },
+      p2: { x: x - sway * 0.5, y: y + len * 0.65 },
+      p3: { x: x + sway * 0.2, y: y + len },
+      color: DEFAULT_VINE_COLOR,
+      width: DEFAULT_VINE_WIDTH + rand() * 2,
+    });
   }
 
   return map;

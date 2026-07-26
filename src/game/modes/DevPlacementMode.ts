@@ -6,19 +6,26 @@ import {
 } from '../../data/MapStore';
 import type { ObjectTypeId } from '../../data/objectTypes';
 import { OBJECT_TYPE_ORDER, getObjectType } from '../../data/objectTypes';
+import type { Vec2 } from '../../data/vines';
 import type { HitboxEditorApi } from '../../ui/HitboxEditor';
+import type { VineEditorApi } from '../../ui/VineEditor';
 import type { Camera } from '../Camera';
 import type { Input } from '../Input';
 import { updatePlayerMovement } from '../Movement';
 import type { PlayerState } from '../Player';
 import type { World } from '../World';
 
-export type DevTool = 'place' | 'hitbox';
+export type DevTool = 'place' | 'hitbox' | 'vine';
 
 export interface DevPlacementState {
   selectedType: ObjectTypeId;
   statusMessage: string;
   tool: DevTool;
+  /** In-progress cubic vine: 0–3 control points before commit. */
+  vineDraft: Vec2[];
+  /** Live brush settings (synced from vine panel). */
+  vineColor: string;
+  vineWidth: number;
 }
 
 export function createDevPlacementState(): DevPlacementState {
@@ -26,7 +33,34 @@ export function createDevPlacementState(): DevPlacementState {
     selectedType: 'tree',
     statusMessage: '',
     tool: 'place',
+    vineDraft: [],
+    vineColor: CONFIG.defaultVineColor,
+    vineWidth: CONFIG.defaultVineWidth,
   };
+}
+
+function setTool(
+  dev: DevPlacementState,
+  tool: DevTool,
+  hitboxEditor: HitboxEditorApi | null,
+  vineEditor: VineEditorApi | null,
+): void {
+  if (dev.tool === tool) return;
+  if (dev.tool === 'vine' && tool !== 'vine') {
+    dev.vineDraft = [];
+  }
+  dev.tool = tool;
+  hitboxEditor?.setVisible(tool === 'hitbox');
+  vineEditor?.setVisible(tool === 'vine');
+  if (tool === 'hitbox') {
+    hitboxEditor?.syncFromPreset(dev.selectedType);
+    dev.statusMessage = 'Hitbox editor — tweak circles, Save when done';
+  } else if (tool === 'vine') {
+    vineEditor?.setStatus('Click start point');
+    dev.statusMessage = 'Vine brush — click 4 points for a cubic curve';
+  } else {
+    dev.statusMessage = 'Place mode';
+  }
 }
 
 export function updateDevPlacementMode(
@@ -37,6 +71,7 @@ export function updateDevPlacementMode(
   camera: Camera,
   dev: DevPlacementState,
   hitboxEditor: HitboxEditorApi | null,
+  vineEditor: VineEditorApi | null,
 ): void {
   const saving =
     input.state.justPressed.has('KeyO') ||
@@ -48,13 +83,28 @@ export function updateDevPlacementMode(
     (input.state.ctrl && input.state.justPressed.has('KeyL'));
 
   if (input.state.justPressed.has('KeyH')) {
-    dev.tool = dev.tool === 'place' ? 'hitbox' : 'place';
-    hitboxEditor?.setVisible(dev.tool === 'hitbox');
-    if (dev.tool === 'hitbox') {
-      hitboxEditor?.syncFromPreset(dev.selectedType);
-      dev.statusMessage = 'Hitbox editor — tweak circles, Save when done';
-    } else {
-      dev.statusMessage = 'Place mode';
+    setTool(
+      dev,
+      dev.tool === 'hitbox' ? 'place' : 'hitbox',
+      hitboxEditor,
+      vineEditor,
+    );
+  }
+
+  if (input.state.justPressed.has('KeyV')) {
+    setTool(
+      dev,
+      dev.tool === 'vine' ? 'place' : 'vine',
+      hitboxEditor,
+      vineEditor,
+    );
+  }
+
+  if (input.state.justPressed.has('Escape') && dev.tool === 'vine') {
+    if (dev.vineDraft.length > 0) {
+      dev.vineDraft = [];
+      vineEditor?.setStatus('Draft cancelled — click start point');
+      dev.statusMessage = 'Vine draft cancelled';
     }
   }
 
@@ -65,13 +115,21 @@ export function updateDevPlacementMode(
     player.vy = 0;
   }
 
+  if (vineEditor) {
+    dev.vineColor = vineEditor.getColor();
+    dev.vineWidth = vineEditor.getWidth();
+  }
+
   if (input.state.justPressed.has('Digit1')) {
+    setTool(dev, 'place', hitboxEditor, vineEditor);
     dev.selectedType = OBJECT_TYPE_ORDER[0];
     hitboxEditor?.syncFromPreset(dev.selectedType);
   } else if (input.state.justPressed.has('Digit2')) {
+    setTool(dev, 'place', hitboxEditor, vineEditor);
     dev.selectedType = OBJECT_TYPE_ORDER[1];
     hitboxEditor?.syncFromPreset(dev.selectedType);
   } else if (input.state.justPressed.has('Digit3')) {
+    setTool(dev, 'place', hitboxEditor, vineEditor);
     dev.selectedType = OBJECT_TYPE_ORDER[2];
     hitboxEditor?.syncFromPreset(dev.selectedType);
   }
@@ -82,7 +140,6 @@ export function updateDevPlacementMode(
     y: Math.round(worldPos.y / CONFIG.placeSnap) * CONFIG.placeSnap,
   };
 
-  // Placement only in place tool (hitbox tool uses the panel)
   if (dev.tool === 'place' && input.state.justClickedLeft && !saving && !loading) {
     world.add(dev.selectedType, snapped.x, snapped.y);
     dev.statusMessage = `Placed ${getObjectType(dev.selectedType).label}`;
@@ -96,11 +153,46 @@ export function updateDevPlacementMode(
     }
   }
 
+  if (dev.tool === 'vine' && input.state.justClickedLeft && !saving && !loading) {
+    const point = { x: snapped.x, y: snapped.y };
+    dev.vineDraft.push(point);
+    const n = dev.vineDraft.length;
+    if (n >= 4) {
+      const [p0, p1, p2, p3] = dev.vineDraft;
+      const color = dev.vineColor;
+      const width = dev.vineWidth;
+      const vine = world.addVine(p0!, p1!, p2!, p3!, color, width);
+      dev.vineDraft = [];
+      vineEditor?.setStatus(`Placed vine #${vine.id} — click start point`);
+      dev.statusMessage = `Placed vine #${vine.id}`;
+    } else {
+      const labels = ['start', 'control 1', 'control 2', 'end'];
+      vineEditor?.setStatus(`Point ${n}/4 (${labels[n - 1]}) — click ${labels[n]}`);
+      dev.statusMessage = `Vine point ${n}/4`;
+    }
+  }
+
+  if (dev.tool === 'vine' && input.state.justClickedRight) {
+    if (dev.vineDraft.length > 0) {
+      dev.vineDraft = [];
+      vineEditor?.setStatus('Draft cancelled — click start point');
+      dev.statusMessage = 'Vine draft cancelled';
+    } else {
+      const hit = world.findNearestVine(worldPos.x, worldPos.y, 18);
+      if (hit) {
+        world.removeVine(hit.id);
+        vineEditor?.setStatus(`Removed vine #${hit.id}`);
+        dev.statusMessage = `Removed vine #${hit.id}`;
+      }
+    }
+  }
+
   if (saving) {
     const map = world.toMapFile();
     saveMapToStorage(map);
     downloadMap(map);
-    dev.statusMessage = 'Map saved (localStorage + download)';
+    const vines = map.vines?.length ?? 0;
+    dev.statusMessage = `Map saved (${map.entities.length} objects, ${vines} vines)`;
   }
 
   if (loading) {
@@ -114,6 +206,8 @@ export function updateDevPlacementMode(
     player.y = world.height / 2;
     player.vx = 0;
     player.vy = 0;
-    dev.statusMessage = `Loaded ${map.entities.length} entities`;
+    dev.vineDraft = [];
+    const vines = map.vines?.length ?? 0;
+    dev.statusMessage = `Loaded ${map.entities.length} objects, ${vines} vines`;
   }
 }

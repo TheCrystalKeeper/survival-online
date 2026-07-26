@@ -12,6 +12,14 @@ export interface InventoryState {
   ore: number;
 }
 
+/** Active hit recoil on an entity. */
+export interface EntityShake {
+  remaining: number;
+  /** Unit vector away from the player at hit time. */
+  nx: number;
+  ny: number;
+}
+
 /** Melee swing / chop while LMB or Space is held. */
 export interface SwingState {
   /** True while a swing animation is playing. */
@@ -24,8 +32,8 @@ export interface SwingState {
   hitApplied: boolean;
   /** Last entity struck (for HUD); cleared when idle. */
   lastHitId: number | null;
-  /** entityId → remaining shake seconds */
-  shakes: Map<number, number>;
+  /** entityId → shake recoil */
+  shakes: Map<number, EntityShake>;
 }
 
 export type GameMode = 'play' | 'dev';
