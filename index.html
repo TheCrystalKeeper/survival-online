@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Survival</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+      <div id="hud">
+        <div id="hud-mode">Mode: Play</div>
+        <div id="hud-inventory">Wood: 0 · Stone: 0 · Ore: 0</div>
+        <div id="hud-mine"></div>
+        <div id="hud-dev" class="hidden">
+          <div id="hud-place">Place: Tree (1/2/3)</div>
+          <div class="hint">LMB place · RMB remove · H hitboxes · O/F5 save · I/F9 load · P toggle</div>
+        </div>
+        <div id="hud-play-hint" class="hint">WASD move · Hold LMB/Space swing & chop · P toggle mode</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

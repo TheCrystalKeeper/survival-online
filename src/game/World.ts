@@ -1,0 +1,174 @@
+import { CONFIG } from '../config';
+import {
+  pointHitsEntity,
+  randomRockTransform,
+  randomTreeTransform,
+} from '../data/entityVisual';
+import type { MapEntityData, MapFile } from '../data/MapStore';
+import type { ObjectTypeId } from '../data/objectTypes';
+import { getObjectType } from '../data/objectTypes';
+
+export interface WorldEntity extends MapEntityData {}
+
+function chunkKey(cx: number, cy: number): string {
+  return `${cx},${cy}`;
+}
+
+export class World {
+  width: number;
+  height: number;
+  readonly chunkSize: number;
+  private nextId: number;
+  private entities = new Map<number, WorldEntity>();
+  private chunks = new Map<string, Set<number>>();
+
+  constructor(map: MapFile) {
+    this.width = map.width;
+    this.height = map.height;
+    this.chunkSize = CONFIG.chunkSize;
+    this.nextId = 1;
+    this.loadFromMap(map);
+  }
+
+  loadFromMap(map: MapFile): void {
+    this.width = map.width;
+    this.height = map.height;
+    this.entities.clear();
+    this.chunks.clear();
+    this.nextId = 1;
+
+    for (const e of map.entities) {
+      this.entities.set(e.id, { ...e });
+      this.addToChunk(e.id, e.x, e.y);
+      if (e.id >= this.nextId) this.nextId = e.id + 1;
+    }
+  }
+
+  toMapFile(): MapFile {
+    return {
+      version: 1,
+      width: this.width,
+      height: this.height,
+      entities: [...this.entities.values()].map((e) => ({ ...e })),
+    };
+  }
+
+  get(id: number): WorldEntity | undefined {
+    return this.entities.get(id);
+  }
+
+  all(): IterableIterator<WorldEntity> {
+    return this.entities.values();
+  }
+
+  add(type: ObjectTypeId, x: number, y: number): WorldEntity {
+    const def = getObjectType(type);
+    const clamped = this.clampPoint(x, y);
+    const entity: WorldEntity = {
+      id: this.nextId++,
+      type,
+      x: clamped.x,
+      y: clamped.y,
+      hp: def.maxHp,
+    };
+    if (type === 'tree') {
+      const t = randomTreeTransform();
+      entity.scale = t.scale;
+      entity.rotation = t.rotation;
+    } else if (type === 'rock') {
+      const t = randomRockTransform();
+      entity.scale = t.scale;
+      entity.rotation = t.rotation;
+    } else if (type === 'mineral') {
+      entity.scale = 0.8 + Math.random() * 0.5;
+      entity.rotation = Math.random() * Math.PI * 2;
+    }
+    this.entities.set(entity.id, entity);
+    this.addToChunk(entity.id, entity.x, entity.y);
+    return entity;
+  }
+
+  remove(id: number): boolean {
+    const entity = this.entities.get(id);
+    if (!entity) return false;
+    this.removeFromChunk(id, entity.x, entity.y);
+    this.entities.delete(id);
+    return true;
+  }
+
+  /** Query entities whose chunks overlap the world AABB. */
+  queryRect(minX: number, minY: number, maxX: number, maxY: number): WorldEntity[] {
+    const result: WorldEntity[] = [];
+    const seen = new Set<number>();
+    const c0x = Math.floor(minX / this.chunkSize);
+    const c0y = Math.floor(minY / this.chunkSize);
+    const c1x = Math.floor(maxX / this.chunkSize);
+    const c1y = Math.floor(maxY / this.chunkSize);
+
+    for (let cy = c0y; cy <= c1y; cy++) {
+      for (let cx = c0x; cx <= c1x; cx++) {
+        const set = this.chunks.get(chunkKey(cx, cy));
+        if (!set) continue;
+        for (const id of set) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const e = this.entities.get(id);
+          if (e) result.push(e);
+        }
+      }
+    }
+    return result;
+  }
+
+  queryRadius(x: number, y: number, radius: number): WorldEntity[] {
+    return this.queryRect(x - radius, y - radius, x + radius, y + radius);
+  }
+
+  findAtPoint(x: number, y: number, pickRadius = 12): WorldEntity | null {
+    const candidates = this.queryRadius(x, y, 96);
+    let best: WorldEntity | null = null;
+    let bestDist = Infinity;
+    for (const e of candidates) {
+      if (!pointHitsEntity(e, x, y, pickRadius)) continue;
+      const dist = Math.hypot(e.x - x, e.y - y);
+      if (dist < bestDist) {
+        best = e;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  clampPoint(x: number, y: number): { x: number; y: number } {
+    return {
+      x: Math.max(0, Math.min(this.width, x)),
+      y: Math.max(0, Math.min(this.height, y)),
+    };
+  }
+
+  private worldToChunk(x: number, y: number): { cx: number; cy: number } {
+    return {
+      cx: Math.floor(x / this.chunkSize),
+      cy: Math.floor(y / this.chunkSize),
+    };
+  }
+
+  private addToChunk(id: number, x: number, y: number): void {
+    const { cx, cy } = this.worldToChunk(x, y);
+    const key = chunkKey(cx, cy);
+    let set = this.chunks.get(key);
+    if (!set) {
+      set = new Set();
+      this.chunks.set(key, set);
+    }
+    set.add(id);
+  }
+
+  private removeFromChunk(id: number, x: number, y: number): void {
+    const { cx, cy } = this.worldToChunk(x, y);
+    const set = this.chunks.get(chunkKey(cx, cy));
+    if (!set) return;
+    set.delete(id);
+    if (set.size === 0) this.chunks.delete(chunkKey(cx, cy));
+  }
+}

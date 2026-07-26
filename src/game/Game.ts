@@ -1,0 +1,188 @@
+import { CONFIG, visibleWorldWidth } from '../config';
+import { loadHitboxPresets } from '../data/hitboxes';
+import { createSeedMap, loadMapFromStorage } from '../data/MapStore';
+import { OBJECT_TYPES, objectTypeAssetPaths } from '../data/objectTypes';
+import { AssetLoader } from '../render/AssetLoader';
+import { GROUND_DETAIL_ASSETS } from '../render/GroundDetail';
+import { Renderer } from '../render/Renderer';
+import {
+  mountHitboxEditor,
+  type HitboxEditorApi,
+} from '../ui/HitboxEditor';
+import { Camera } from './Camera';
+import { Input } from './Input';
+import {
+  createDevPlacementState,
+  updateDevPlacementMode,
+} from './modes/DevPlacementMode';
+import { updatePlayMode } from './modes/PlayMode';
+import {
+  createInventory,
+  createPlayer,
+  createSwingState,
+  type GameMode,
+} from './Player';
+import { World } from './World';
+
+export class Game {
+  private canvas: HTMLCanvasElement;
+  private input: Input;
+  private camera: Camera;
+  private world: World;
+  private player = createPlayer(0, 0, CONFIG.playerRadius);
+  private inventory = createInventory();
+  private swing = createSwingState();
+  private mode: GameMode = 'play';
+  private dev = createDevPlacementState();
+  private assets = new AssetLoader();
+  private renderer: Renderer;
+  private hitboxEditor: HitboxEditorApi | null = null;
+  private running = false;
+  private lastTime = 0;
+  private accumulator = 0;
+  private raf = 0;
+  private animTime = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.input = new Input(canvas);
+    this.camera = new Camera();
+    loadHitboxPresets();
+    const map = loadMapFromStorage() ?? createSeedMap();
+    this.world = new World(map);
+    this.player.x = this.world.width / 2;
+    this.player.y = this.world.height / 2;
+    this.renderer = new Renderer(canvas, this.assets);
+    this.resize();
+    this.camera.snapTo(this.player.x, this.player.y);
+  }
+
+  async init(): Promise<void> {
+    const objectAssets = Object.values(OBJECT_TYPES).flatMap((t) =>
+      objectTypeAssetPaths(t).map((path) => ({
+        path,
+        options: { keyBlack: t.keyBlack },
+      })),
+    );
+    await this.assets.loadAll([
+      '/assets/player.png',
+      ...GROUND_DETAIL_ASSETS.map((path) => ({
+        path,
+        options: { keyBlack: true },
+      })),
+      ...objectAssets,
+    ]);
+
+    const app = document.getElementById('app');
+    if (app) {
+      this.hitboxEditor = mountHitboxEditor(app, () => {
+        // presets mutate live; redraw picks them up next frame
+      });
+    }
+  }
+
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.lastTime = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+    window.addEventListener('resize', this.resize);
+  }
+
+  stop(): void {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.resize);
+    this.input.dispose();
+  }
+
+  private resize = (): void => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    const ctx = this.canvas.getContext('2d');
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.camera.resize(w, h, visibleWorldWidth());
+  };
+
+  private frame = (now: number): void => {
+    if (!this.running) return;
+    let frameDt = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    if (frameDt > CONFIG.maxFrameDt) frameDt = CONFIG.maxFrameDt;
+    this.animTime += frameDt;
+
+    this.accumulator += frameDt;
+    this.input.beginFrame();
+    this.handleModeToggle();
+
+    while (this.accumulator >= CONFIG.fixedDt) {
+      this.fixedUpdate(CONFIG.fixedDt);
+      this.accumulator -= CONFIG.fixedDt;
+    }
+
+    this.camera.follow(this.player.x, this.player.y, frameDt);
+    const aim = this.camera.screenToWorld(
+      this.input.state.mouseX,
+      this.input.state.mouseY,
+    );
+    this.renderer.draw(
+      this.world,
+      this.camera,
+      this.player,
+      this.swing,
+      this.mode,
+      this.inventory,
+      this.dev,
+      aim.x,
+      aim.y,
+      this.animTime,
+    );
+
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private handleModeToggle(): void {
+    if (this.input.state.justPressed.has('KeyP')) {
+      this.mode = this.mode === 'play' ? 'dev' : 'play';
+      this.swing.swinging = false;
+      this.swing.t = 0;
+      if (this.mode === 'play') {
+        this.dev.tool = 'place';
+        this.hitboxEditor?.setVisible(false);
+        this.dev.statusMessage = 'Play mode';
+      } else {
+        this.dev.statusMessage = 'Dev mode — H for hitbox editor';
+        this.hitboxEditor?.setVisible(this.dev.tool === 'hitbox');
+      }
+    }
+  }
+
+  private fixedUpdate(dt: number): void {
+    if (this.mode === 'play') {
+      updatePlayMode(
+        dt,
+        this.input,
+        this.player,
+        this.world,
+        this.camera,
+        this.inventory,
+        this.swing,
+      );
+    } else {
+      updateDevPlacementMode(
+        dt,
+        this.input,
+        this.player,
+        this.world,
+        this.camera,
+        this.dev,
+        this.hitboxEditor,
+      );
+    }
+  }
+}
