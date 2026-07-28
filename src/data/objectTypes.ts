@@ -6,10 +6,12 @@ import treeLayer4 from '../assets/tree1-layer4.png';
 import roccUrl from '../assets/rocc.png';
 import rocc2Url from '../assets/rocc2.png';
 import rocc3Url from '../assets/rocc3.png';
+import gold1Url from '../assets/gold1.png';
+import gold2Url from '../assets/gold2.png';
 
-export type ObjectTypeId = 'tree' | 'rock' | 'mineral';
+export type ObjectTypeId = 'tree' | 'rock' | 'mineral' | 'gold';
 
-export type ResourceId = 'wood' | 'stone' | 'ore';
+export type ResourceId = 'wood' | 'stone' | 'ore' | 'gold';
 
 export interface ObjectTypeDef {
   id: ObjectTypeId;
@@ -83,9 +85,29 @@ export const OBJECT_TYPES: Record<ObjectTypeId, ObjectTypeDef> = {
     resource: 'ore',
     resourceAmount: 1,
   },
+  gold: {
+    id: 'gold',
+    label: 'Gold',
+    asset: gold1Url,
+    variants: [gold1Url, gold2Url],
+    keyBlack: true,
+    solid: true,
+    mineable: true,
+    radius: 14,
+    size: 40,
+    maxHp: 1,
+    mineDuration: 2.6,
+    resource: 'gold',
+    resourceAmount: 1,
+  },
 };
 
-export const OBJECT_TYPE_ORDER: ObjectTypeId[] = ['tree', 'rock', 'mineral'];
+export const OBJECT_TYPE_ORDER: ObjectTypeId[] = [
+  'tree',
+  'rock',
+  'mineral',
+  'gold',
+];
 
 export function getObjectType(id: ObjectTypeId): ObjectTypeDef {
   return OBJECT_TYPES[id];

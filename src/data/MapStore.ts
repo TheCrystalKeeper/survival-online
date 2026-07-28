@@ -136,6 +136,20 @@ export function createSeedMap(): MapFile {
       rand() * Math.PI * 2,
     );
   }
+  for (let i = 0; i < 6; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 110 + rand() * 360;
+    const r = randomRockTransform(rand);
+    const goldVariants = getObjectType('gold').variants?.length ?? 1;
+    push(
+      'gold',
+      cx + Math.cos(ang) * dist,
+      cy + Math.sin(ang) * dist,
+      r.scale,
+      r.rotation,
+      Math.floor(rand() * goldVariants),
+    );
+  }
 
   // A few hanging vines for jungle feel
   let vineId = 1;
@@ -169,9 +183,7 @@ export function loadMapFromStorage(): MapFile | null {
   const raw = localStorage.getItem(CONFIG.mapStorageKey);
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as MapFile;
-    if (parsed.version !== 1 || !Array.isArray(parsed.entities)) return null;
-    return parsed;
+    return parseMapFile(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -187,4 +199,75 @@ export function downloadMap(map: MapFile, filename = 'survival-map.json'): void 
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+/**
+ * True when running on a local Vite host (file save API available).
+ */
+export function isLocalhost(): boolean {
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}
+
+function parseMapFile(parsed: unknown): MapFile | null {
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    (parsed as MapFile).version !== 1 ||
+    !Array.isArray((parsed as MapFile).entities)
+  ) {
+    return null;
+  }
+  return parsed as MapFile;
+}
+
+/**
+ * Load map committed under public/map.json (if present).
+ */
+export async function loadMapFromFile(): Promise<MapFile | null> {
+  try {
+    const res = await fetch(`/${CONFIG.mapFilePath}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return parseMapFile(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write map to public/map.json via the Vite dev middleware (localhost only).
+ */
+export async function saveMapToFile(map: MapFile): Promise<boolean> {
+  if (!isLocalhost()) return false;
+  try {
+    const res = await fetch(CONFIG.mapSaveApiPath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(map),
+    });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { ok?: boolean };
+    return !!body.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prefer localStorage (latest edits), then on-disk map, then a fresh seed.
+ * Always mirrors the chosen map into localStorage so reloads stay stable.
+ */
+export async function resolveInitialMap(): Promise<MapFile> {
+  const fromStorage = loadMapFromStorage();
+  if (fromStorage) return fromStorage;
+
+  const fromFile = await loadMapFromFile();
+  if (fromFile) {
+    saveMapToStorage(fromFile);
+    return fromFile;
+  }
+
+  const seed = createSeedMap();
+  saveMapToStorage(seed);
+  return seed;
 }

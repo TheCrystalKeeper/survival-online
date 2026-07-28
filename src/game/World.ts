@@ -153,7 +153,7 @@ export class World {
       const t = randomTreeTransform();
       entity.scale = t.scale;
       entity.rotation = t.rotation;
-    } else if (type === 'rock') {
+    } else if (type === 'rock' || type === 'gold') {
       const t = randomRockTransform();
       entity.scale = t.scale;
       entity.rotation = t.rotation;

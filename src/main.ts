@@ -6,7 +6,7 @@ async function main(): Promise<void> {
     throw new Error('#game canvas not found');
   }
 
-  const game = new Game(canvas);
+  const game = await Game.create(canvas);
   await game.init();
   game.start();
 }

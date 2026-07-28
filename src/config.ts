@@ -30,6 +30,10 @@ export const CONFIG = {
   shadowOffsetX: 3.5,
   shadowOffsetY: 3.5,
   shadowAlpha: 0.38,
+  /** Faint occlusion dots shown where trees cover the player. */
+  playerOcclusionAlpha: 0.22,
+  /** Rough dot count across the player diameter (e.g. 5 → ~5×5 grid). */
+  playerOcclusionDotGrid: 7,
   /** Spacing of the procedural ground-detail grid as a fraction of screen width. */
   groundDetailCellScreenFrac: 0.55,
   /** Chance a cell gets a sprig (0–1). */
@@ -38,6 +42,9 @@ export const CONFIG = {
   groundDetailMinScreenFrac: 0.3,
   groundDetailMaxScreenFrac: 0.8,
   mapStorageKey: 'survival-map-v4',
+  /** Dev-server map file (served from /map.json, written by S on localhost). */
+  mapFilePath: 'map.json',
+  mapSaveApiPath: '/__save-map',
   defaultVineColor: '#2a392d',
   defaultVineWidth: 4.5,
 } as const;

@@ -1,6 +1,13 @@
 import { CONFIG, visibleWorldWidth } from '../config';
 import { loadHitboxPresets } from '../data/hitboxes';
-import { createSeedMap, loadMapFromStorage } from '../data/MapStore';
+import {
+  downloadMap,
+  isLocalhost,
+  resolveInitialMap,
+  saveMapToFile,
+  saveMapToStorage,
+  type MapFile,
+} from '../data/MapStore';
 import { OBJECT_TYPES, objectTypeAssetPaths } from '../data/objectTypes';
 import { AssetLoader } from '../render/AssetLoader';
 import { GROUND_DETAIL_ASSETS } from '../render/GroundDetail';
@@ -44,19 +51,24 @@ export class Game {
   private accumulator = 0;
   private raf = 0;
   private animTime = 0;
+  private mapSaveInFlight = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, map: MapFile) {
     this.canvas = canvas;
     this.input = new Input(canvas);
     this.camera = new Camera();
     loadHitboxPresets();
-    const map = loadMapFromStorage() ?? createSeedMap();
     this.world = new World(map);
     this.player.x = this.world.width / 2;
     this.player.y = this.world.height / 2;
     this.renderer = new Renderer(canvas, this.assets);
     this.resize();
     this.camera.snapTo(this.player.x, this.player.y);
+  }
+
+  static async create(canvas: HTMLCanvasElement): Promise<Game> {
+    const map = await resolveInitialMap();
+    return new Game(canvas, map);
   }
 
   async init(): Promise<void> {
@@ -97,14 +109,45 @@ export class Game {
     this.lastTime = performance.now();
     this.raf = requestAnimationFrame(this.frame);
     window.addEventListener('resize', this.resize);
+    window.addEventListener('beforeunload', this.persistMap);
   }
 
   stop(): void {
     this.running = false;
     cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.resize);
+    window.removeEventListener('beforeunload', this.persistMap);
+    this.persistMap();
     this.input.dispose();
   }
+
+  private persistMap = (): void => {
+    saveMapToStorage(this.world.toMapFile());
+  };
+
+  /**
+   * Save to localStorage, and on localhost also write public/map.json.
+   */
+  private saveMap = async (alsoDownload = false): Promise<void> => {
+    if (this.mapSaveInFlight) return;
+    this.mapSaveInFlight = true;
+    const map = this.world.toMapFile();
+    saveMapToStorage(map);
+    const vines = map.vines?.length ?? 0;
+    try {
+      if (isLocalhost()) {
+        const ok = await saveMapToFile(map);
+        this.dev.statusMessage = ok
+          ? `Map saved to public/${CONFIG.mapFilePath} (${map.entities.length} objects, ${vines} vines)`
+          : `Map saved to browser only — file write failed (${map.entities.length} objects)`;
+      } else {
+        this.dev.statusMessage = `Map saved (${map.entities.length} objects, ${vines} vines)`;
+      }
+      if (alsoDownload) downloadMap(map);
+    } finally {
+      this.mapSaveInFlight = false;
+    }
+  };
 
   private resize = (): void => {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -129,6 +172,7 @@ export class Game {
     this.accumulator += frameDt;
     this.input.beginFrame();
     this.handleModeToggle();
+    this.handleMapSaveHotkeys();
 
     while (this.accumulator >= CONFIG.fixedDt) {
       this.fixedUpdate(CONFIG.fixedDt);
@@ -168,10 +212,31 @@ export class Game {
         this.vineEditor?.setVisible(false);
         this.dev.statusMessage = 'Play mode';
       } else {
-        this.dev.statusMessage = 'Dev mode — V vines · H hitboxes';
+        this.dev.statusMessage = 'Dev mode — V vines · H hitboxes · Q save map';
         this.hitboxEditor?.setVisible(this.dev.tool === 'hitbox');
         this.vineEditor?.setVisible(this.dev.tool === 'vine');
       }
+    }
+  }
+
+  private handleMapSaveHotkeys(): void {
+    const pressedQ = this.input.state.justPressed.has('KeyQ');
+    const ctrlS =
+      this.input.state.ctrl && this.input.state.justPressed.has('KeyS');
+    const legacySave =
+      this.mode === 'dev' &&
+      (this.input.state.justPressed.has('KeyO') ||
+        this.input.state.justPressed.has('F5') ||
+        ctrlS);
+
+    // In Dev mode, Q on localhost writes public/map.json.
+    if (this.mode === 'dev' && pressedQ && isLocalhost()) {
+      void this.saveMap(false);
+      return;
+    }
+
+    if (legacySave) {
+      void this.saveMap(true);
     }
   }
 

@@ -10,6 +10,7 @@ export interface InventoryState {
   wood: number;
   stone: number;
   ore: number;
+  gold: number;
 }
 
 /** Active hit recoil on an entity. */
@@ -43,7 +44,7 @@ export function createPlayer(x: number, y: number, radius: number): PlayerState 
 }
 
 export function createInventory(): InventoryState {
-  return { wood: 0, stone: 0, ore: 0 };
+  return { wood: 0, stone: 0, ore: 0, gold: 0 };
 }
 
 export function createSwingState(): SwingState {

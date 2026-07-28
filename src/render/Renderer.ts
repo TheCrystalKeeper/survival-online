@@ -42,6 +42,10 @@ export class Renderer {
   private assets: AssetLoader;
   private shadowCanvas: HTMLCanvasElement;
   private shadowCtx: CanvasRenderingContext2D;
+  private occlusionCanvas: HTMLCanvasElement;
+  private occlusionCtx: CanvasRenderingContext2D;
+  private hatchTile: HTMLCanvasElement | null = null;
+  private hatchTileCell = 0;
 
   private hud: HudRefs | null = null;
   private lastHud = {
@@ -72,6 +76,10 @@ export class Renderer {
     const sctx = this.shadowCanvas.getContext('2d', { alpha: true });
     if (!sctx) throw new Error('Shadow canvas 2D unavailable');
     this.shadowCtx = sctx;
+    this.occlusionCanvas = document.createElement('canvas');
+    const octx = this.occlusionCanvas.getContext('2d', { alpha: true });
+    if (!octx) throw new Error('Occlusion canvas 2D unavailable');
+    this.occlusionCtx = octx;
   }
 
   draw(
@@ -106,6 +114,7 @@ export class Renderer {
       this.drawTool(player, swing, camera, aimWorldX, aimWorldY);
     }
     this.drawEntities(entities, vines, camera, swing, animTime);
+    this.drawPlayerOcclusionHatch(entities, player, camera, swing, animTime);
 
     if (mode === 'dev') {
       this.drawDevHitboxes(entities, camera, swing, animTime, dev);
@@ -481,6 +490,137 @@ export class Renderer {
     this.ctx.stroke();
   }
 
+  /**
+   * Faint dots for the player, only where tree canopy covers them.
+   */
+  private drawPlayerOcclusionHatch(
+    entities: WorldEntity[],
+    player: PlayerState,
+    camera: Camera,
+    swing: SwingState,
+    animTime: number,
+  ): void {
+    const screen = camera.worldToScreen(player.x, player.y);
+    const r = player.radius * camera.scale;
+    if (r < 1) return;
+
+    const treeDef = getObjectType('tree');
+    const sizeRefPath = treeDef.layers?.[0] ?? treeDef.asset;
+    const sizeRef = this.assets.get(sizeRefPath) ?? this.assets.get(treeDef.asset);
+    if (!sizeRef) return;
+
+    const overlapping: WorldEntity[] = [];
+    for (let i = 0; i < entities.length; i++) {
+      const e = entities[i]!;
+      if (e.type !== 'tree') continue;
+      const es = this.entityScreenPos(e, camera, swing, animTime);
+      const { w, h } = this.spriteSize(sizeRef, entityDrawSize(e), camera.scale);
+      if (
+        screen.x + r < es.x - w * 0.5 ||
+        screen.x - r > es.x + w * 0.5 ||
+        screen.y + r < es.y - h * 0.5 ||
+        screen.y - r > es.y + h * 0.5
+      ) {
+        continue;
+      }
+      overlapping.push(e);
+    }
+    if (overlapping.length === 0) return;
+
+    const size = Math.max(8, Math.ceil(r * 2 + 4));
+    if (
+      this.occlusionCanvas.width !== size ||
+      this.occlusionCanvas.height !== size
+    ) {
+      this.occlusionCanvas.width = size;
+      this.occlusionCanvas.height = size;
+    }
+
+    const octx = this.occlusionCtx;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.globalCompositeOperation = 'source-over';
+    octx.globalAlpha = 1;
+    octx.clearRect(0, 0, size, size);
+    octx.imageSmoothingEnabled = true;
+
+    // Build canopy coverage mask (union of overlapping tree layers).
+    const layers = treeDef.layers;
+    for (let i = 0; i < overlapping.length; i++) {
+      const e = overlapping[i]!;
+      const { w, h } = this.spriteSize(sizeRef, entityDrawSize(e), camera.scale);
+      const rot = entityRotation(e);
+      if (layers?.length) {
+        for (let layer = 0; layer < layers.length; layer++) {
+          const layerImg = this.assets.get(layers[layer]!);
+          if (!layerImg) continue;
+          const shake = shakeOffset(swing, e.id, animTime, layer);
+          const es = camera.worldToScreen(e.x + shake.x, e.y + shake.y);
+          octx.save();
+          octx.translate(cx + (es.x - screen.x), cy + (es.y - screen.y));
+          octx.rotate(rot);
+          octx.drawImage(layerImg, -w * 0.5, -h * 0.5, w, h);
+          octx.restore();
+        }
+      } else {
+        const img = this.assets.get(treeDef.asset);
+        if (!img) continue;
+        const es = this.entityScreenPos(e, camera, swing, animTime);
+        octx.save();
+        octx.translate(cx + (es.x - screen.x), cy + (es.y - screen.y));
+        octx.rotate(rot);
+        octx.drawImage(img, -w * 0.5, -h * 0.5, w, h);
+        octx.restore();
+      }
+    }
+
+    // One source-in fill: large dots (~5×5 across the player).
+    const cell = Math.max(2, (r * 2) / CONFIG.playerOcclusionDotGrid);
+    const pattern = octx.createPattern(this.ensureDotTile(cell), 'repeat');
+    if (!pattern) return;
+    // Center the grid on the player.
+    pattern.setTransform(
+      new DOMMatrix().translate(cx - cell * 0.5, cy - cell * 0.5),
+    );
+    octx.globalCompositeOperation = 'source-in';
+    octx.beginPath();
+    octx.arc(cx, cy, r, 0, Math.PI * 2);
+    octx.fillStyle = pattern;
+    octx.fill();
+    octx.globalCompositeOperation = 'source-over';
+
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.globalAlpha = CONFIG.playerOcclusionAlpha;
+    ctx.drawImage(this.occlusionCanvas, screen.x - cx, screen.y - cy);
+    ctx.restore();
+  }
+
+  /**
+   * Repeating tile with one large centered dot per cell.
+   */
+  private ensureDotTile(cell: number): HTMLCanvasElement {
+    const cellPx = Math.max(2, Math.round(cell));
+    if (this.hatchTile && this.hatchTileCell === cellPx) return this.hatchTile;
+
+    const tile = document.createElement('canvas');
+    tile.width = cellPx;
+    tile.height = cellPx;
+    const t = tile.getContext('2d');
+    if (t) {
+      t.clearRect(0, 0, cellPx, cellPx);
+      t.fillStyle = '#c5eaf8';
+      const dotR = cellPx * 0.28;
+      t.beginPath();
+      t.arc(cellPx * 0.5, cellPx * 0.5, dotR, 0, Math.PI * 2);
+      t.fill();
+    }
+    this.hatchTile = tile;
+    this.hatchTileCell = cellPx;
+    return tile;
+  }
+
   private drawTool(
     player: PlayerState,
     swing: SwingState,
@@ -743,7 +883,7 @@ export class Renderer {
       last.mode = modeText;
     }
 
-    const invText = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore}`;
+    const invText = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore} · Gold: ${inventory.gold}`;
     if (hud.inv && invText !== last.inv) {
       hud.inv.textContent = invText;
       last.inv = invText;
@@ -772,11 +912,11 @@ export class Renderer {
       const label = getObjectType(dev.selectedType).label;
       let placeText: string;
       if (dev.tool === 'hitbox') {
-        placeText = `Editing hitboxes: ${label} (1/2/3)`;
+        placeText = `Editing hitboxes: ${label} (1/2/3/4)`;
       } else if (dev.tool === 'vine') {
         placeText = `Vines: click 4 pts · color panel · RMB delete (${dev.vineDraft.length}/4)`;
       } else {
-        placeText = `Place: ${label} (1/2/3)`;
+        placeText = `Place: ${label} (1/2/3/4)`;
       }
       if (placeText !== last.place) {
         hud.place.textContent = placeText;

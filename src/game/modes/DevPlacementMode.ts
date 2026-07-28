@@ -1,9 +1,5 @@
 import { CONFIG } from '../../config';
-import {
-  downloadMap,
-  loadMapFromStorage,
-  saveMapToStorage,
-} from '../../data/MapStore';
+import { loadMapFromStorage, saveMapToStorage } from '../../data/MapStore';
 import type { ObjectTypeId } from '../../data/objectTypes';
 import { OBJECT_TYPE_ORDER, getObjectType } from '../../data/objectTypes';
 import type { Vec2 } from '../../data/vines';
@@ -63,6 +59,10 @@ function setTool(
   }
 }
 
+function persistWorld(world: World): void {
+  saveMapToStorage(world.toMapFile());
+}
+
 export function updateDevPlacementMode(
   dt: number,
   input: Input,
@@ -73,14 +73,17 @@ export function updateDevPlacementMode(
   hitboxEditor: HitboxEditorApi | null,
   vineEditor: VineEditorApi | null,
 ): void {
-  const saving =
-    input.state.justPressed.has('KeyO') ||
-    input.state.justPressed.has('F5') ||
-    (input.state.ctrl && input.state.justPressed.has('KeyS'));
   const loading =
     input.state.justPressed.has('KeyI') ||
     input.state.justPressed.has('F9') ||
     (input.state.ctrl && input.state.justPressed.has('KeyL'));
+
+  // Save hotkeys are handled in Game (Q / O / F5 / Ctrl+S).
+  const savingHotkey =
+    input.state.justPressed.has('KeyO') ||
+    input.state.justPressed.has('F5') ||
+    input.state.justPressed.has('KeyQ') ||
+    (input.state.ctrl && input.state.justPressed.has('KeyS'));
 
   if (input.state.justPressed.has('KeyH')) {
     setTool(
@@ -108,7 +111,7 @@ export function updateDevPlacementMode(
     }
   }
 
-  if (!saving && !loading) {
+  if (!savingHotkey && !loading) {
     updatePlayerMovement(dt, input, player, world, false);
   } else {
     player.vx = 0;
@@ -132,6 +135,10 @@ export function updateDevPlacementMode(
     setTool(dev, 'place', hitboxEditor, vineEditor);
     dev.selectedType = OBJECT_TYPE_ORDER[2];
     hitboxEditor?.syncFromPreset(dev.selectedType);
+  } else if (input.state.justPressed.has('Digit4')) {
+    setTool(dev, 'place', hitboxEditor, vineEditor);
+    dev.selectedType = OBJECT_TYPE_ORDER[3];
+    hitboxEditor?.syncFromPreset(dev.selectedType);
   }
 
   const worldPos = camera.screenToWorld(input.state.mouseX, input.state.mouseY);
@@ -140,8 +147,9 @@ export function updateDevPlacementMode(
     y: Math.round(worldPos.y / CONFIG.placeSnap) * CONFIG.placeSnap,
   };
 
-  if (dev.tool === 'place' && input.state.justClickedLeft && !saving && !loading) {
+  if (dev.tool === 'place' && input.state.justClickedLeft && !savingHotkey && !loading) {
     world.add(dev.selectedType, snapped.x, snapped.y);
+    persistWorld(world);
     dev.statusMessage = `Placed ${getObjectType(dev.selectedType).label}`;
   }
 
@@ -149,11 +157,12 @@ export function updateDevPlacementMode(
     const hit = world.findAtPoint(worldPos.x, worldPos.y);
     if (hit) {
       world.remove(hit.id);
+      persistWorld(world);
       dev.statusMessage = `Removed ${getObjectType(hit.type).label} #${hit.id}`;
     }
   }
 
-  if (dev.tool === 'vine' && input.state.justClickedLeft && !saving && !loading) {
+  if (dev.tool === 'vine' && input.state.justClickedLeft && !savingHotkey && !loading) {
     const point = { x: snapped.x, y: snapped.y };
     dev.vineDraft.push(point);
     const n = dev.vineDraft.length;
@@ -163,6 +172,7 @@ export function updateDevPlacementMode(
       const width = dev.vineWidth;
       const vine = world.addVine(p0!, p1!, p2!, p3!, color, width);
       dev.vineDraft = [];
+      persistWorld(world);
       vineEditor?.setStatus(`Placed vine #${vine.id} — click start point`);
       dev.statusMessage = `Placed vine #${vine.id}`;
     } else {
@@ -181,18 +191,11 @@ export function updateDevPlacementMode(
       const hit = world.findNearestVine(worldPos.x, worldPos.y, 18);
       if (hit) {
         world.removeVine(hit.id);
+        persistWorld(world);
         vineEditor?.setStatus(`Removed vine #${hit.id}`);
         dev.statusMessage = `Removed vine #${hit.id}`;
       }
     }
-  }
-
-  if (saving) {
-    const map = world.toMapFile();
-    saveMapToStorage(map);
-    downloadMap(map);
-    const vines = map.vines?.length ?? 0;
-    dev.statusMessage = `Map saved (${map.entities.length} objects, ${vines} vines)`;
   }
 
   if (loading) {

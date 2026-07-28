@@ -28,6 +28,10 @@ export const DEFAULT_HITBOXES: HitboxPresets = {
     { ox: -3, oy: 0, radius: 11 },
     { ox: 5, oy: 1, radius: 10 },
   ],
+  gold: [
+    { ox: -3, oy: 0, radius: 11 },
+    { ox: 5, oy: 1, radius: 10 },
+  ],
 };
 
 function clonePresets(src: HitboxPresets): HitboxPresets {
