@@ -4,6 +4,7 @@ import {
   randomRockTransform,
   randomTreeTransform,
 } from '../data/entityVisual';
+import type { MapGroundDetail } from '../data/groundDetails';
 import type { MapEntityData, MapFile } from '../data/MapStore';
 import type { ObjectTypeId } from '../data/objectTypes';
 import { getObjectType } from '../data/objectTypes';
@@ -21,9 +22,11 @@ export class World {
   readonly chunkSize: number;
   private nextId: number;
   private nextVineId: number;
+  private nextGroundDetailId: number;
   private entities = new Map<number, WorldEntity>();
   private chunks = new Map<string, Set<number>>();
   private vines = new Map<number, MapVine>();
+  private groundDetails = new Map<number, MapGroundDetail>();
 
   constructor(map: MapFile) {
     this.width = map.width;
@@ -31,6 +34,7 @@ export class World {
     this.chunkSize = CONFIG.chunkSize;
     this.nextId = 1;
     this.nextVineId = 1;
+    this.nextGroundDetailId = 1;
     this.loadFromMap(map);
   }
 
@@ -40,8 +44,10 @@ export class World {
     this.entities.clear();
     this.chunks.clear();
     this.vines.clear();
+    this.groundDetails.clear();
     this.nextId = 1;
     this.nextVineId = 1;
+    this.nextGroundDetailId = 1;
 
     for (const e of map.entities) {
       this.entities.set(e.id, { ...e });
@@ -59,6 +65,13 @@ export class World {
       });
       if (v.id >= this.nextVineId) this.nextVineId = v.id + 1;
     }
+
+    for (const d of map.groundDetails ?? []) {
+      this.groundDetails.set(d.id, { ...d });
+      if (d.id >= this.nextGroundDetailId) {
+        this.nextGroundDetailId = d.id + 1;
+      }
+    }
   }
 
   toMapFile(): MapFile {
@@ -74,6 +87,7 @@ export class World {
         p2: { ...v.p2 },
         p3: { ...v.p3 },
       })),
+      groundDetails: [...this.groundDetails.values()].map((d) => ({ ...d })),
     };
   }
 
@@ -87,6 +101,10 @@ export class World {
 
   allVines(): IterableIterator<MapVine> {
     return this.vines.values();
+  }
+
+  allGroundDetails(): IterableIterator<MapGroundDetail> {
+    return this.groundDetails.values();
   }
 
   addVine(
@@ -139,6 +157,69 @@ export class World {
     return out;
   }
 
+  addGroundDetail(
+    x: number,
+    y: number,
+    variant: number,
+    size: number = CONFIG.groundDetailPlaceSize,
+    rotation: number = (Math.random() - 0.5) * 0.5,
+  ): MapGroundDetail {
+    const clamped = this.clampPoint(x, y);
+    const detail: MapGroundDetail = {
+      id: this.nextGroundDetailId++,
+      x: clamped.x,
+      y: clamped.y,
+      size,
+      rotation,
+      variant,
+    };
+    this.groundDetails.set(detail.id, detail);
+    return detail;
+  }
+
+  removeGroundDetail(id: number): boolean {
+    return this.groundDetails.delete(id);
+  }
+
+  findNearestGroundDetail(
+    x: number,
+    y: number,
+    maxDist: number,
+  ): MapGroundDetail | null {
+    let best: MapGroundDetail | null = null;
+    let bestDist = maxDist;
+    for (const d of this.groundDetails.values()) {
+      const dist = Math.hypot(d.x - x, d.y - y);
+      if (dist < bestDist) {
+        best = d;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  groundDetailsInView(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+  ): MapGroundDetail[] {
+    const out: MapGroundDetail[] = [];
+    for (const d of this.groundDetails.values()) {
+      const pad = d.size * 0.5;
+      if (
+        d.x + pad < minX ||
+        d.x - pad > maxX ||
+        d.y + pad < minY ||
+        d.y - pad > maxY
+      ) {
+        continue;
+      }
+      out.push(d);
+    }
+    return out;
+  }
+
   add(type: ObjectTypeId, x: number, y: number): WorldEntity {
     const def = getObjectType(type);
     const clamped = this.clampPoint(x, y);
@@ -162,6 +243,10 @@ export class World {
     } else if (type === 'mineral') {
       entity.scale = 0.8 + Math.random() * 0.5;
       entity.rotation = Math.random() * Math.PI * 2;
+    } else if (type === 'bush') {
+      entity.scale = 0.85 + Math.random() * 0.35;
+      entity.rotation = (Math.random() - 0.5) * 0.35;
+      entity.variant = 0;
     }
     this.entities.set(entity.id, entity);
     this.addToChunk(entity.id, entity.x, entity.y);

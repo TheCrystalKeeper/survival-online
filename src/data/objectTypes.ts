@@ -8,10 +8,15 @@ import rocc2Url from '../assets/rocc2.png';
 import rocc3Url from '../assets/rocc3.png';
 import gold1Url from '../assets/gold1.png';
 import gold2Url from '../assets/gold2.png';
+import berrybush1Url from '../assets/berrybush1.png';
+import berrybush2Url from '../assets/berrybush2.png';
+import berrybush3Url from '../assets/berrybush3.png';
+import berrybush4Url from '../assets/berrybush4.png';
+import berrybush5Url from '../assets/berrybush5.png';
 
-export type ObjectTypeId = 'tree' | 'rock' | 'mineral' | 'gold';
+export type ObjectTypeId = 'tree' | 'rock' | 'mineral' | 'gold' | 'bush';
 
-export type ResourceId = 'wood' | 'stone' | 'ore' | 'gold';
+export type ResourceId = 'wood' | 'stone' | 'ore' | 'gold' | 'berry';
 
 export interface ObjectTypeDef {
   id: ObjectTypeId;
@@ -100,6 +105,28 @@ export const OBJECT_TYPES: Record<ObjectTypeId, ObjectTypeDef> = {
     resource: 'gold',
     resourceAmount: 1,
   },
+  bush: {
+    id: 'bush',
+    label: 'Berry Bush',
+    // variants[n] = n berries (bush5 empty → bush1 full)
+    asset: berrybush5Url,
+    variants: [
+      berrybush5Url,
+      berrybush4Url,
+      berrybush3Url,
+      berrybush2Url,
+      berrybush1Url,
+    ],
+    keyBlack: true,
+    solid: true,
+    mineable: true,
+    radius: 16,
+    size: 48,
+    maxHp: 1,
+    mineDuration: 0.8,
+    resource: 'berry',
+    resourceAmount: 1,
+  },
 };
 
 export const OBJECT_TYPE_ORDER: ObjectTypeId[] = [
@@ -107,6 +134,7 @@ export const OBJECT_TYPE_ORDER: ObjectTypeId[] = [
   'rock',
   'mineral',
   'gold',
+  'bush',
 ];
 
 export function getObjectType(id: ObjectTypeId): ObjectTypeDef {

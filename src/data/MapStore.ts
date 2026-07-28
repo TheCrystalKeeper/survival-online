@@ -7,6 +7,7 @@ import {
 } from './entityVisual';
 import type { MapVine } from './vines';
 import { DEFAULT_VINE_COLOR, DEFAULT_VINE_WIDTH } from './vines';
+import type { MapGroundDetail } from './groundDetails';
 
 export interface MapEntityData {
   id: number;
@@ -28,6 +29,7 @@ export interface MapFile {
   height: number;
   entities: MapEntityData[];
   vines?: MapVine[];
+  groundDetails?: MapGroundDetail[];
 }
 
 export function createEmptyMap(
@@ -40,6 +42,7 @@ export function createEmptyMap(
     height,
     entities: [],
     vines: [],
+    groundDetails: [],
   };
 }
 
@@ -148,6 +151,18 @@ export function createSeedMap(): MapFile {
       r.scale,
       r.rotation,
       Math.floor(rand() * goldVariants),
+    );
+  }
+  for (let i = 0; i < 10; i++) {
+    const ang = rand() * Math.PI * 2;
+    const dist = 60 + rand() * 320;
+    push(
+      'bush',
+      cx + Math.cos(ang) * dist,
+      cy + Math.sin(ang) * dist,
+      0.85 + rand() * 0.35,
+      (rand() - 0.5) * 0.35,
+      0,
     );
   }
 

@@ -32,6 +32,10 @@ export const DEFAULT_HITBOXES: HitboxPresets = {
     { ox: -3, oy: 0, radius: 11 },
     { ox: 5, oy: 1, radius: 10 },
   ],
+  bush: [
+    { ox: -6, oy: 2, radius: 12 },
+    { ox: 6, oy: -1, radius: 11 },
+  ],
 };
 
 function clonePresets(src: HitboxPresets): HitboxPresets {

@@ -41,12 +41,20 @@ export const CONFIG = {
   /** Detail width as a fraction of visible screen width. */
   groundDetailMinScreenFrac: 0.3,
   groundDetailMaxScreenFrac: 0.8,
+  /** Default absolute world size when placing a ground detail. */
+  groundDetailPlaceSize: 220,
+  /** Pick radius for deleting placed ground details. */
+  groundDetailPickRadius: 48,
   mapStorageKey: 'survival-map-v4',
   /** Dev-server map file (served from /map.json, written by S on localhost). */
   mapFilePath: 'map.json',
   mapSaveApiPath: '/__save-map',
   defaultVineColor: '#2a392d',
   defaultVineWidth: 4.5,
+  /** Seconds between berry bush growth stages (0 → 4 berries). */
+  berryGrowthInterval: 10,
+  /** Max berries on a bush (matches stage sprite count − 1). */
+  berryMax: 4,
 } as const;
 
 /** World units visible across the screen. */

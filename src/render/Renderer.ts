@@ -120,6 +120,8 @@ export class Renderer {
       this.drawDevHitboxes(entities, camera, swing, animTime, dev);
       if (dev.tool === 'vine') {
         this.drawVineDraft(dev, camera, aimWorldX, aimWorldY);
+      } else if (dev.tool === 'detail') {
+        this.drawDetailCursor(aimWorldX, aimWorldY, dev, camera);
       } else {
         this.drawDevCursor(aimWorldX, aimWorldY, dev, camera);
       }
@@ -184,6 +186,20 @@ export class Renderer {
     ctx.globalAlpha = 0.9;
     for (let i = 0; i < details.length; i++) {
       const d = details[i]!;
+      const img = this.detailImgs[d.variant];
+      if (!img) continue;
+      const screen = camera.worldToScreen(d.x, d.y);
+      const { w, h } = this.spriteSize(img, d.size, scale);
+      ctx.save();
+      ctx.translate(screen.x, screen.y);
+      ctx.rotate(d.rotation);
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      ctx.restore();
+    }
+
+    const placed = world.groundDetailsInView(minX, minY, maxX, maxY);
+    for (let i = 0; i < placed.length; i++) {
+      const d = placed[i]!;
       const img = this.detailImgs[d.variant];
       if (!img) continue;
       const screen = camera.worldToScreen(d.x, d.y);
@@ -847,6 +863,33 @@ export class Renderer {
     this.ctx.stroke();
   }
 
+  private drawDetailCursor(
+    wx: number,
+    wy: number,
+    dev: DevPlacementState,
+    camera: Camera,
+  ): void {
+    this.ensureDetailImgs();
+    const snapped = {
+      x: Math.round(wx / CONFIG.placeSnap) * CONFIG.placeSnap,
+      y: Math.round(wy / CONFIG.placeSnap) * CONFIG.placeSnap,
+    };
+    const img = this.detailImgs[dev.detailVariant];
+    const s = camera.worldToScreen(snapped.x, snapped.y);
+    this.ctx.save();
+    this.ctx.globalAlpha = 0.45;
+    if (img) {
+      const { w, h } = this.spriteSize(
+        img,
+        CONFIG.groundDetailPlaceSize,
+        camera.scale,
+      );
+      this.ctx.translate(s.x, s.y);
+      this.ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    }
+    this.ctx.restore();
+  }
+
   private ensureHud(): HudRefs {
     if (this.hud) return this.hud;
     this.hud = {
@@ -875,7 +918,9 @@ export class Renderer {
           ? 'Dev · Hitboxes'
           : dev.tool === 'vine'
             ? 'Dev · Vines'
-            : 'Dev · Place'
+            : dev.tool === 'detail'
+              ? 'Dev · Ground detail'
+              : 'Dev · Place'
         : 'Play';
     const modeText = `Mode: ${tool}`;
     if (hud.mode && modeText !== last.mode) {
@@ -883,7 +928,7 @@ export class Renderer {
       last.mode = modeText;
     }
 
-    const invText = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore} · Gold: ${inventory.gold}`;
+    const invText = `Wood: ${inventory.wood} · Stone: ${inventory.stone} · Ore: ${inventory.ore} · Gold: ${inventory.gold} · Berries: ${inventory.berry}`;
     if (hud.inv && invText !== last.inv) {
       hud.inv.textContent = invText;
       last.inv = invText;
@@ -912,11 +957,13 @@ export class Renderer {
       const label = getObjectType(dev.selectedType).label;
       let placeText: string;
       if (dev.tool === 'hitbox') {
-        placeText = `Editing hitboxes: ${label} (1/2/3/4)`;
+        placeText = `Editing hitboxes: ${label} (1–5)`;
       } else if (dev.tool === 'vine') {
         placeText = `Vines: click 4 pts · color panel · RMB delete (${dev.vineDraft.length}/4)`;
+      } else if (dev.tool === 'detail') {
+        placeText = `Ground detail: variant ${dev.detailVariant + 1}/4 · LMB place · RMB remove`;
       } else {
-        placeText = `Place: ${label} (1/2/3/4)`;
+        placeText = `Place: ${label} (1–5)`;
       }
       if (placeText !== last.place) {
         hud.place.textContent = placeText;

@@ -24,6 +24,7 @@ import {
   updateDevPlacementMode,
 } from './modes/DevPlacementMode';
 import { updatePlayMode } from './modes/PlayMode';
+import { updateBerryGrowth } from './BerryGrowth';
 import {
   createInventory,
   createPlayer,
@@ -212,7 +213,7 @@ export class Game {
         this.vineEditor?.setVisible(false);
         this.dev.statusMessage = 'Play mode';
       } else {
-        this.dev.statusMessage = 'Dev mode — V vines · H hitboxes · Q save map';
+        this.dev.statusMessage = 'Dev mode — V vines · G ground detail · H hitboxes · Q save';
         this.hitboxEditor?.setVisible(this.dev.tool === 'hitbox');
         this.vineEditor?.setVisible(this.dev.tool === 'vine');
       }
@@ -241,6 +242,7 @@ export class Game {
   }
 
   private fixedUpdate(dt: number): void {
+    updateBerryGrowth(this.world, dt);
     if (this.mode === 'play') {
       updatePlayMode(
         dt,

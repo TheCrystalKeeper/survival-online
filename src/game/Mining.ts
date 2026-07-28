@@ -141,6 +141,13 @@ function applyHit(
     nx: dx,
     ny: dy,
   });
+
+  if (target.type === 'bush') {
+    const berries = target.variant ?? 0;
+    if (berries <= 0) return;
+    target.variant = berries - 1;
+  }
+
   inventory[def.resource] += 1;
 }
 

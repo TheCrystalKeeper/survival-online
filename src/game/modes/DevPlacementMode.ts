@@ -5,13 +5,15 @@ import { OBJECT_TYPE_ORDER, getObjectType } from '../../data/objectTypes';
 import type { Vec2 } from '../../data/vines';
 import type { HitboxEditorApi } from '../../ui/HitboxEditor';
 import type { VineEditorApi } from '../../ui/VineEditor';
+import { GROUND_DETAIL_ASSETS } from '../../render/GroundDetail';
+import { resetBerryGrowth } from '../BerryGrowth';
 import type { Camera } from '../Camera';
 import type { Input } from '../Input';
 import { updatePlayerMovement } from '../Movement';
 import type { PlayerState } from '../Player';
 import type { World } from '../World';
 
-export type DevTool = 'place' | 'hitbox' | 'vine';
+export type DevTool = 'place' | 'hitbox' | 'vine' | 'detail';
 
 export interface DevPlacementState {
   selectedType: ObjectTypeId;
@@ -22,6 +24,8 @@ export interface DevPlacementState {
   /** Live brush settings (synced from vine panel). */
   vineColor: string;
   vineWidth: number;
+  /** Ground-detail brush variant (0–3). */
+  detailVariant: number;
 }
 
 export function createDevPlacementState(): DevPlacementState {
@@ -32,6 +36,7 @@ export function createDevPlacementState(): DevPlacementState {
     vineDraft: [],
     vineColor: CONFIG.defaultVineColor,
     vineWidth: CONFIG.defaultVineWidth,
+    detailVariant: 0,
   };
 }
 
@@ -54,6 +59,8 @@ function setTool(
   } else if (tool === 'vine') {
     vineEditor?.setStatus('Click start point');
     dev.statusMessage = 'Vine brush — click 4 points for a cubic curve';
+  } else if (tool === 'detail') {
+    dev.statusMessage = `Ground detail brush — variant ${dev.detailVariant + 1}/${GROUND_DETAIL_ASSETS.length} (1–4)`;
   } else {
     dev.statusMessage = 'Place mode';
   }
@@ -103,6 +110,15 @@ export function updateDevPlacementMode(
     );
   }
 
+  if (input.state.justPressed.has('KeyG')) {
+    setTool(
+      dev,
+      dev.tool === 'detail' ? 'place' : 'detail',
+      hitboxEditor,
+      vineEditor,
+    );
+  }
+
   if (input.state.justPressed.has('Escape') && dev.tool === 'vine') {
     if (dev.vineDraft.length > 0) {
       dev.vineDraft = [];
@@ -123,21 +139,39 @@ export function updateDevPlacementMode(
     dev.vineWidth = vineEditor.getWidth();
   }
 
-  if (input.state.justPressed.has('Digit1')) {
+  if (dev.tool === 'detail') {
+    if (input.state.justPressed.has('Digit1')) {
+      dev.detailVariant = 0;
+      dev.statusMessage = 'Ground detail variant 1/4';
+    } else if (input.state.justPressed.has('Digit2')) {
+      dev.detailVariant = 1;
+      dev.statusMessage = 'Ground detail variant 2/4';
+    } else if (input.state.justPressed.has('Digit3')) {
+      dev.detailVariant = 2;
+      dev.statusMessage = 'Ground detail variant 3/4';
+    } else if (input.state.justPressed.has('Digit4')) {
+      dev.detailVariant = 3;
+      dev.statusMessage = 'Ground detail variant 4/4';
+    }
+  } else if (input.state.justPressed.has('Digit1')) {
     setTool(dev, 'place', hitboxEditor, vineEditor);
-    dev.selectedType = OBJECT_TYPE_ORDER[0];
+    dev.selectedType = OBJECT_TYPE_ORDER[0]!;
     hitboxEditor?.syncFromPreset(dev.selectedType);
   } else if (input.state.justPressed.has('Digit2')) {
     setTool(dev, 'place', hitboxEditor, vineEditor);
-    dev.selectedType = OBJECT_TYPE_ORDER[1];
+    dev.selectedType = OBJECT_TYPE_ORDER[1]!;
     hitboxEditor?.syncFromPreset(dev.selectedType);
   } else if (input.state.justPressed.has('Digit3')) {
     setTool(dev, 'place', hitboxEditor, vineEditor);
-    dev.selectedType = OBJECT_TYPE_ORDER[2];
+    dev.selectedType = OBJECT_TYPE_ORDER[2]!;
     hitboxEditor?.syncFromPreset(dev.selectedType);
   } else if (input.state.justPressed.has('Digit4')) {
     setTool(dev, 'place', hitboxEditor, vineEditor);
-    dev.selectedType = OBJECT_TYPE_ORDER[3];
+    dev.selectedType = OBJECT_TYPE_ORDER[3]!;
+    hitboxEditor?.syncFromPreset(dev.selectedType);
+  } else if (input.state.justPressed.has('Digit5')) {
+    setTool(dev, 'place', hitboxEditor, vineEditor);
+    dev.selectedType = OBJECT_TYPE_ORDER[4]!;
     hitboxEditor?.syncFromPreset(dev.selectedType);
   }
 
@@ -159,6 +193,32 @@ export function updateDevPlacementMode(
       world.remove(hit.id);
       persistWorld(world);
       dev.statusMessage = `Removed ${getObjectType(hit.type).label} #${hit.id}`;
+    }
+  }
+
+  if (dev.tool === 'detail' && input.state.justClickedLeft && !savingHotkey && !loading) {
+    const size =
+      CONFIG.groundDetailPlaceSize * (0.85 + Math.random() * 0.3);
+    const detail = world.addGroundDetail(
+      snapped.x,
+      snapped.y,
+      dev.detailVariant,
+      size,
+    );
+    persistWorld(world);
+    dev.statusMessage = `Placed ground detail #${detail.id}`;
+  }
+
+  if (dev.tool === 'detail' && input.state.justClickedRight) {
+    const hit = world.findNearestGroundDetail(
+      worldPos.x,
+      worldPos.y,
+      CONFIG.groundDetailPickRadius,
+    );
+    if (hit) {
+      world.removeGroundDetail(hit.id);
+      persistWorld(world);
+      dev.statusMessage = `Removed ground detail #${hit.id}`;
     }
   }
 
@@ -205,12 +265,14 @@ export function updateDevPlacementMode(
       return;
     }
     world.loadFromMap(map);
+    resetBerryGrowth();
     player.x = world.width / 2;
     player.y = world.height / 2;
     player.vx = 0;
     player.vy = 0;
     dev.vineDraft = [];
     const vines = map.vines?.length ?? 0;
-    dev.statusMessage = `Loaded ${map.entities.length} objects, ${vines} vines`;
+    const details = map.groundDetails?.length ?? 0;
+    dev.statusMessage = `Loaded ${map.entities.length} objects, ${vines} vines, ${details} details`;
   }
 }
